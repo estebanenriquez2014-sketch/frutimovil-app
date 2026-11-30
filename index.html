@@ -403,7 +403,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.4';
+const VERSION = '3.5';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -768,13 +768,20 @@ async function prepararDocumento(f) {
   const datos = dataUrl.slice(dataUrl.indexOf(',') + 1);
   return { mime: esPdf ? 'application/pdf' : 'image/jpeg', datos, nombre: f.name || (esPdf ? 'documento.pdf' : 'foto.jpg'), vista: esPdf ? '' : dataUrl };
 }
-function abrirEscaner() {
-  abrirHoja('<h3><span class="hi">' + ic('scan') + '</span>Escanear documento</h3><p class="ay">Sube la orden de compra de un cliente, o la factura o la foto que te manda el proveedor por WhatsApp. La leo y te dejo el pedido o la compra listos para revisar.</p>' +
+// Cliente elegido antes de subir la foto: las fotos del Hotel, por ejemplo, no dicen de quién son.
+let ESC_CLI = '';
+function abrirEscaner(seguir) {
+  if (!seguir) ESC_CLI = '';
+  const cls = L().clientes.filter(c => c.tipo === 'MAYORISTA').map(c => c.nombre);
+  abrirHoja('<h3><span class="hi">' + ic('scan') + '</span>Escanear documento</h3><p class="ay">Sube la foto o el PDF del pedido que te mandaron por WhatsApp, o la factura del proveedor. Lo leo y te dejo todo listo para revisar.</p>' +
+    (cls.length ? '<div class="campo" style="margin-bottom:14px"><span style="display:block;font-size:12.5px;font-weight:700;color:var(--muted);margin:0 0 6px 2px">¿De quién es? (opcional)</span><div class="chips-sede" id="escCli">' + cls.map(n => '<button type="button" class="chip-sede' + (ESC_CLI === n ? ' on' : '') + '" onclick="elegirEscCli(this)">' + esc(n) + '</button>').join('') + '</div></div>' : '') +
     '<div class="esc-ops"><label class="esc-op prim">' + ic('camera') + '<div>Tomar foto<small>Con la cámara</small></div><input type="file" accept="image/*" capture="environment" hidden onchange="escanear(this.files[0])"></label>' +
     '<label class="esc-op">' + ic('file') + '<div>Elegir archivo<small>Foto o PDF</small></div><input type="file" accept="image/*,application/pdf" hidden onchange="escanear(this.files[0])"></label></div>' +
-    '<ul class="tips"><li>' + ic('check') + 'Que se vea toda la hoja</li><li>' + ic('check') + 'Buena luz, sin sombras</li><li>' + ic('check') + 'También sirve escrita a mano</li></ul>');
+    '<ul class="tips"><li>' + ic('check') + 'Que se vea toda la hoja</li><li>' + ic('check') + 'Sirven las tablas del Hotel, Uko y Datu, y las órdenes del Club</li><li>' + ic('check') + 'También sirve escrita a mano</li></ul>');
 }
-let LEIDO = null;
+function elegirEscCli(b) { const on = !b.classList.contains('on'); document.querySelectorAll('#escCli .chip-sede').forEach(x => x.classList.remove('on')); if (on) b.classList.add('on'); ESC_CLI = on ? b.textContent : ''; }
+// DOC_PEND: pedidos leídos de una foto que faltan registrar. DOC_EDIT: el que se está corrigiendo en el formulario.
+let LEIDO = null, DOC_PEND = [], DOC_EDIT = null;
 async function escanear(f) {
   if (!f) return;
   let reloj = null;
@@ -783,19 +790,23 @@ async function escanear(f) {
     abrirHoja('<div class="leyendo"><div class="papel">' + (a.vista ? '<img src="' + a.vista + '" alt="">' : '<div class="pdf">' + ic('file') + '<span>' + esc(a.nombre) + '</span></div>') + '<i class="laser"></i></div><div class="paso" id="pasoDoc">Subiendo el documento…</div><small>Suele tardar entre 5 y 15 segundos</small><div class="prog"><i></i></div></div>');
     const pasos = ['Leyendo con inteligencia artificial…', 'Reconociendo productos y precios…', 'Armando el registro…']; let k = 0;
     reloj = setInterval(() => { const p = $('pasoDoc'); if (p && k < pasos.length) p.textContent = pasos[k++]; }, 2800);
-    const d = await api({ accion: 'documento', archivo: { mime: a.mime, datos: a.datos, nombre: a.nombre } });
+    const d = await api({ accion: 'documento', cliente: ESC_CLI || '', archivo: { mime: a.mime, datos: a.datos, nombre: a.nombre } });
     clearInterval(reloj);
     mostrarLeido(d);
   } catch (e) {
     clearInterval(reloj);
-    abrirHoja('<h3><span class="hi">' + ic('alert') + '</span>No se pudo leer</h3><div class="resumen">' + esc(e.message) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Cerrar</button><button class="btn prim" onclick="abrirEscaner()">Intentar de nuevo</button></div>');
+    abrirHoja('<h3><span class="hi">' + ic('alert') + '</span>No se pudo leer</h3><div class="resumen">' + esc(e.message) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Cerrar</button><button class="btn prim" onclick="abrirEscaner(true)">Intentar de nuevo</button></div>');
   }
 }
 function mostrarLeido(d) {
   const D = d.documento || {};
   LEIDO = D;
+  DOC_PEND = D.tipo === 'pedido' && Array.isArray(D.pedidos) ? D.pedidos.slice() : [];
+  DOC_EDIT = null;
+  if (D.falta_cliente && DOC_PEND.length) { toast('No sé de qué cliente es: elígelo'); return corregirUno(0); }
+  if (DOC_PEND.length > 1) return mostrarVariosPedidos();
   if (!d.botones || !d.botones.length) {
-    abrirHoja('<h3><span class="hi">' + ic('scan') + '</span>Esto encontré</h3><div class="resumen">' + fmt(d.texto || 'No pude leer el documento.') + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Cerrar</button><button class="btn prim" onclick="abrirEscaner()">Subir otro</button></div>');
+    abrirHoja('<h3><span class="hi">' + ic('scan') + '</span>Esto encontré</h3><div class="resumen">' + fmt(d.texto || 'No pude leer el documento.') + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Cerrar</button><button class="btn prim" onclick="abrirEscaner(true)">Subir otro</button></div>');
     return;
   }
   vibra(15);
@@ -804,16 +815,69 @@ function mostrarLeido(d) {
   const duda = D.duda ? '<div class="duda">' + ic('alert') + '<div>' + esc(D.duda) + '</div></div>' : '';
   abrirHoja('<h3>Revisa antes de guardar</h3>' + cab + duda + '<div class="resumen">' + fmt(String(d.texto).replace(/\n\n¿Lo (registro|anulo|cancelo)\?$/, '')) + '</div><div class="fila2"><button class="btn sec" onclick="corregirLeido()">' + ic('pencil') + 'Corregir</button><button class="btn prim" id="btnSi" onclick="responder(\'si\')">' + ic('check') + (/¿Lo anulo\?$/.test(d.texto) ? 'Sí, anular' : /¿Lo cancelo\?$/.test(d.texto) ? 'Sí, cancelar' : 'Sí, registrar') + '</button></div>');
 }
+// Del documento al formulario: el formulario va en kilos, así que las tarrinas se pasan a kg.
+function renglonesDoc(items) {
+  const cod = n => { const p = L().productos.find(p => p.codigo === n || p.nombre.toLowerCase() === String(n || '').toLowerCase()); return p ? p.codigo : ''; };
+  const g = t => { const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*(kg|g)\b/i); return m ? parseFloat(m[1].replace(',', '.')) * (m[2].toLowerCase() === 'kg' ? 1000 : 1) : null; };
+  return (items || []).map(i => { const gr = i.unidad === 'tarrina' ? g(i.presentacion) : null; return { producto: cod(i.producto) || i.producto, cantidad: gr ? Math.round(i.cantidad * gr) / 1000 : i.cantidad, precio: i.precio_unitario == null ? '' : i.precio_unitario }; });
+}
+function formDesdeDoc(tipo, quien, pre) {
+  abrirForm(tipo, pre);
+  const campo = tipo === 'compra' ? 'proveedor' : 'cliente';
+  const f = $('frm'), s = f && f.elements[campo], o = f && f.elements[campo + '_otro'];
+  if (quien && s && o && s.value !== quien) { s.value = '__otro'; o.style.display = 'block'; o.value = quien; }
+}
 // "Corregir" en un documento abre el formulario ya lleno con lo que se leyó.
 function corregirLeido() {
   const D = LEIDO || {};
   api({ accion: 'mensaje', boton_id: 'no' }).catch(() => {});
   if (!D.items || !D.items.length || typeof D.items === 'number') { cerrarHoja(); return toast('No se registró nada'); }
-  const cod = n => { const p = L().productos.find(p => p.codigo === n || p.nombre.toLowerCase() === String(n || '').toLowerCase()); return p ? p.codigo : ''; };
-  const tipo = D.tipo === 'compra' ? 'compra' : 'pedido', campo = tipo === 'compra' ? 'proveedor' : 'cliente';
-  abrirForm(tipo, { cliente: D.quien, proveedor: D.quien, fecha: D.fecha_entrega || '', items: D.items.map(i => ({ producto: cod(i.producto), cantidad: i.cantidad, precio: i.precio_unitario == null ? '' : i.precio_unitario })) });
-  const f = $('frm'), s = f && f.elements[campo], o = f && f.elements[campo + '_otro'];
-  if (D.quien && s && o && s.value !== D.quien) { s.value = '__otro'; o.style.display = 'block'; o.value = D.quien; }
+  if (D.tipo !== 'compra' && DOC_PEND.length) return corregirUno(0);
+  const tipo = D.tipo === 'compra' ? 'compra' : 'pedido';
+  formDesdeDoc(tipo, D.quien, { cliente: D.quien, proveedor: D.quien, fecha: D.fecha_entrega || '', items: renglonesDoc(D.items) });
+}
+// Varios pedidos en una foto (ej. Uko República + Irlanda, Datu Cumbayá + Quito): se revisan y se registran juntos.
+function mostrarVariosPedidos() {
+  const D = LEIDO || {}, ps = DOC_PEND;
+  DOC_EDIT = null;
+  if (!ps.length) return cerrarHoja();
+  const linea = i => '• ' + (i.unidad === 'tarrina' ? i.cantidad + ' × ' + (i.presentacion || 'tarrina') : i.unidad === 'unidad' ? i.cantidad + ' u' : i.cantidad + ' kg') + ' ' + i.producto + (i.precio_unitario ? ' × ' + din(i.precio_unitario) : '');
+  const cab = '<div class="leido"><span class="qi">' + ic('list') + '</span><div><b>' + ps.length + ' pedido' + (ps.length > 1 ? 's' : '') + '</b><span>' + esc([ps[0].cliente, D.referencia ? 'N.º ' + D.referencia : ''].filter(Boolean).join(' · ')) + '</span></div><span class="chip c-verde liso">' + ic('spark') + 'Leído</span></div>';
+  const duda = D.duda ? '<div class="duda">' + ic('alert') + '<div>' + esc(D.duda) + '</div></div>' : '';
+  const tarjetas = ps.map((p, k) => '<div class="resumen"><b>' + esc(p.cliente + (p.sede ? ' · ' + p.sede : '')) + '</b>\n' + esc(p.items.map(linea).join('\n')) + '<div style="margin-top:8px"><button class="btn sec" onclick="corregirUno(' + k + ')">' + ic('pencil') + 'Corregir este</button></div></div>').join('');
+  abrirHoja('<h3>Revisa antes de guardar</h3>' + cab + duda + tarjetas + '<label class="campo"><span>Fecha de entrega</span><input class="inp" type="date" id="docFecha" value="' + esc(ps[0].fecha_entrega || '') + '"></label><div class="fila2"><button class="btn sec" onclick="DOC_PEND=[];cerrarHoja();toast(\'No se registró nada\')">Cancelar</button><button class="btn prim" id="btnTodos" onclick="registrarTodos()">' + ic('check') + 'Sí, registrar ' + (ps.length > 1 ? 'los ' + ps.length : '') + '</button></div>');
+}
+// Abre ese pedido en el formulario; sale de la lista recién cuando se registra (con «Atrás» se vuelve a la lista intacta).
+function corregirUno(k) {
+  const p = DOC_PEND[k];
+  if (!p) return cerrarHoja();
+  DOC_EDIT = k;
+  formDesdeDoc('pedido', p.cliente, { cliente: p.cliente, sede: p.sede || '', fecha: ($('docFecha') && $('docFecha').value) || p.fecha_entrega || '', items: renglonesDoc(p.items) });
+}
+async function registrarTodos() {
+  const b = $('btnTodos'); b.disabled = true; b.textContent = 'Registrando…';
+  DOC_EDIT = null;
+  const fecha = ($('docFecha') && $('docFecha').value) || '';
+  const hechos = [];
+  while (DOC_PEND.length) {
+    const p = DOC_PEND[0];
+    let d;
+    try {
+      d = await api({ accion: 'mensaje', interpretacion: Object.assign({}, p, fecha ? { fecha_entrega: fecha } : {}) });
+      if (d.botones && d.botones.length) d = await api({ accion: 'mensaje', boton_id: 'si' });
+    } catch (e) { d = { texto: e.message }; }
+    if (!/^✅/.test(String(d.texto || ''))) {
+      abrirHoja('<h3><span class="hi">' + ic('alert') + '</span>Falta algo en ' + esc(p.cliente + (p.sede ? ' · ' + p.sede : '')) + '</h3>' + (hechos.length ? '<p class="ay">Ya registré ' + hechos.length + '.</p>' : '') + '<div class="resumen">' + fmt(d.texto || 'No se pudo registrar.') + '</div><div class="fila2"><button class="btn sec" onclick="DOC_PEND=[];cerrarHoja()">Dejarlo</button><button class="btn prim" onclick="corregirUno(0)">' + ic('pencil') + 'Corregir</button></div>');
+      if (hechos.length) cargar();
+      return;
+    }
+    hechos.push(String(d.texto).replace(/^✅ Registrado\.\n/, ''));
+    DOC_PEND.shift();
+  }
+  vibra([12, 60, 18]);
+  abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado' + (hechos.length > 1 ? 's ' + hechos.length + ' pedidos' : '') + '</h3></div>' + hechos.map(t => '<div class="resumen">' + fmt(t) + '</div>').join('') + '<button class="btn prim ancho" onclick="cerrarHoja()">Listo</button>');
+  olvidarAnteriores();
+  cargar();
 }
 
 /* ---------- Confirmar y registrar ---------- */
@@ -829,7 +893,8 @@ async function responder(id) {
     if (!/^✅/.test(String(d.texto || ''))) return mostrarConfirmacion(d);
     if (despuesDeAnular && /Anulado/.test(d.texto)) { const pre = despuesDeAnular; despuesDeAnular = null; await cargar(); toast('Venta anulada. Ahora anótalo como pedido'); return abrirForm('pedido', pre); }
     vibra([12, 60, 18]);
-    abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado</h3></div><div class="resumen">' + fmt(String(d.texto).replace(/^✅ Registrado\.\n/, '')) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Listo</button><button class="btn prim" id="btnCompro" disabled>Comprobante…</button></div><div id="waPedido">' + botonWhatsApp(d.texto) + '</div>');
+    if (DOC_EDIT !== null) { DOC_PEND.splice(DOC_EDIT, 1); DOC_EDIT = null; }
+    abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado</h3></div><div class="resumen">' + fmt(String(d.texto).replace(/^✅ Registrado\.\n/, '')) + '</div><div class="fila2">' + (DOC_PEND.length ? '<button class="btn sec" onclick="mostrarVariosPedidos()">Seguir (' + DOC_PEND.length + ' más)</button>' : '<button class="btn sec" onclick="cerrarHoja()">Listo</button>') + '<button class="btn prim" id="btnCompro" disabled>Comprobante…</button></div><div id="waPedido">' + botonWhatsApp(d.texto) + '</div>');
     olvidarAnteriores(); // ya quedó registrado: no se vuelve al formulario ni a la confirmación
     await cargar();
     if ($('waPedido')) $('waPedido').innerHTML = botonWhatsApp(d.texto);
@@ -1004,6 +1069,7 @@ $('archivoChat').onchange = async ev => {
     const a = await prepararDocumento(f);
     const d = await api({ accion: 'documento', archivo: { mime: a.mime, datos: a.datos, nombre: a.nombre } });
     const D = d.documento || {};
+    if (D.tipo === 'pedido' && Array.isArray(D.pedidos) && (D.pedidos.length > 1 || D.falta_cliente)) { e.remove(); ocupado = false; hist.push({ de: 'bot', texto: d.texto || 'Leí el documento.', ts: Date.now() }); guardarHist(); pintarChat(); return mostrarLeido(d); }
     hist.push({ de: 'bot', texto: (D.duda ? '⚠️ ' + D.duda + '\n\n' : '') + (d.texto || '…'), botones: d.botones || [], ts: Date.now() });
   } catch (er) { hist.push({ de: 'bot', texto: '⚠️ ' + er.message, ts: Date.now() }); }
   ocupado = false; guardarHist(); pintarChat();
