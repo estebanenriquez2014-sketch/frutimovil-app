@@ -231,6 +231,8 @@ select.inp{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 5
 .mes-fila .barra{margin-top:8px;height:5px}
 .mes-fila .der .s{font-size:11.5px;color:var(--muted);text-align:right}
 .rep{align-items:flex-start}
+.mes-total{border-top:1.5px solid var(--linea)}
+.mes-total .t{font-weight:800}
 .rep-bot{display:flex;gap:8px;margin-top:10px}
 .rep-bot .btn{flex:1;padding:9px 10px;font-size:13.5px}
 .duda{display:flex;gap:10px;align-items:flex-start;background:var(--ambarBg);color:var(--ambar);border-radius:16px;padding:12px 14px;font-size:13.5px;font-weight:600;margin-bottom:12px}
@@ -415,7 +417,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.7';
+const VERSION = '3.8';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -552,7 +554,7 @@ function pintarInicio() {
 
   h += '<div class="secc"><h2>Este mes</h2></div><div class="dos" style="margin-top:0"><div class="mini"><div class="et">' + ic('trend') + 'Vendido</div><div class="v">' + din(N.mes.vendido) + '</div><div class="pie">Ganancia ' + din(N.mes.ganancia) + '</div></div><div class="mini"><div class="et">' + ic('trash') + 'Fruta botada</div><div class="v ' + (N.mes.botado > 0 ? 'rojo' : 'verde') + '">' + din(N.mes.botado) + '</div><div class="pie">' + (N.mes.botado > 0 ? 'Plata perdida' : 'Nada botado') + '</div></div></div>';
   if (N.mes.gastos != null) h += '<button class="card" style="width:100%;margin-top:10px;text-align:left" onclick="verGastos()"><div class="fila" style="padding:0;border:0"><div class="av">' + ic('out') + '</div><div class="cu"><div class="t">Ganancia real ' + din(N.mes.neta) + '</div><div class="s">Gastos del mes ' + din(N.mes.gastos) + ' · toca para anotar uno</div></div>' + ic('chev', 'ch') + '</div></button>';
-  h += mesTarjeta();
+  h += mesDesglose();
   if (TB.actividad.length) h += '<div class="secc"><h2>Lo último</h2><button class="link" onclick="verMovimientos()">Comprobantes' + ic('chev') + '</button></div><div class="card">' + filasMovimientos(TB.actividad.slice(0, 5)) + '</div>';
   $('v-inicio').innerHTML = h;
   contar($('heroNum'), N.semana.vendido);
@@ -930,6 +932,8 @@ function verBandeja() {
   const ps = BANDEJA.pendientes;
   let h = '<h3><span class="hi">' + ic('clip') + '</span>Por revisar</h3><p class="ay">Lo que llegó por los grupos de WhatsApp. Toca uno para registrarlo o descartarlo. Lo que tiene <b>duda</b> puede esperar.</p>';
   if (!ps.length) h += vacio('check', 'No hay nada por revisar');
+  const sd = sinDudas();
+  if (sd.length > 1) h += '<button class="btn prim ancho" style="margin-bottom:6px" onclick="confirmarSinDudas()">' + ic('check') + 'Registrar las ' + sd.length + ' que no tienen duda</button>';
   const dias = {};
   ps.forEach(i => { const f = fechaLocal(i.fecha); (dias[f] = dias[f] || []).push(i); });
   Object.keys(dias).sort().forEach(f => {
@@ -975,21 +979,43 @@ async function pasoBot(I, fecha) {
   if (!/^✅/.test(String(d.texto || ''))) throw Object.assign(new Error(d.texto || 'No se pudo registrar'), { bot: true });
   return d.texto;
 }
+// Registra un item de la bandeja (compra asumida, venta o entregas) y lo marca; sigue desde donde quedó si se cortó.
+async function registrarNucleo(i, rs, hechos) {
+  const id = i.id, hecho = Object.assign({}, i.hecho || {});
+  const avance = async k => { hecho[k] = true; i.hecho = hecho; try { await apiBandeja({ accion: 'avance', id, hecho: { [k]: true } }); } catch (e) {} };
+  if (i.tipo === 'compra') {
+    for (let k = 0; k < rs.length; k++) { if (hecho['c' + k]) continue; const r = rs[k]; hechos.push(await pasoBot({ intencion: 'compra', proveedor: r.proveedor, items: [{ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }] }, i.fecha)); await avance('c' + k); }
+  } else {
+    const asumida = rs.filter(r => r.compraAsumida && r.costo != null && r.kg > 0);
+    if (asumida.length && !hecho.compra) { hechos.push(await pasoBot({ intencion: 'compra', proveedor: null, nota: 'Compra asumida (no estaba anotada)', items: asumida.map(r => ({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.costo })) }, i.fecha)); await avance('compra'); }
+    if (i.pedidos) { for (const p of i.pedidos) { if (hecho[p]) continue; hechos.push(await pasoBot({ intencion: 'entrega', pedido_ref: p }, i.fecha)); await avance(p); } }
+    else if (!hecho.venta) { hechos.push(await pasoBot({ intencion: 'venta', cliente: i.cliente, sede: i.sede || undefined, items: rs.filter(r => r.kg > 0).map(r => Object.assign({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }, r.libre ? { libre: true } : {})) }, i.fecha)); await avance('venta'); }
+  }
+  await apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE, hecho });
+}
+// Registra de una vez todas las entregas y compras que no tienen duda.
+function sinDudas() { return BANDEJA ? BANDEJA.pendientes.filter(i => (i.tipo === 'entrega' || i.tipo === 'compra') && !(i.dudas && i.dudas.length)) : []; }
+function confirmarSinDudas() {
+  const xs = sinDudas(), v = xs.filter(i => i.tipo === 'entrega'), tot = v.reduce((s, i) => s + (i.total || 0), 0);
+  abrirHoja('<h3><span class="hi">' + ic('check') + '</span>Registrar todo lo seguro</h3><p class="ay">Registro <b>' + v.length + ' entregas por ' + din(tot) + '</b>' + (xs.length > v.length ? ' y ' + (xs.length - v.length) + ' compra' + (xs.length - v.length > 1 ? 's' : '') + ' de fruta' : '') + ', cada una con su fecha real y la compra de la fruta al costo de siempre. Lo que tiene duda se queda en la bandeja.</p><div id="loteProg" class="ay"></div><div class="fila2"><button class="btn sec" onclick="verBandeja()">Volver</button><button class="btn prim" id="btnLote" onclick="registrarSinDudas()">' + ic('check') + 'Registrar ' + xs.length + '</button></div>');
+}
+async function registrarSinDudas() {
+  const xs = sinDudas(), b = $('btnLote'), prog = $('loteProg'); b.disabled = true;
+  let ok = 0;
+  for (const i of xs) {
+    prog.textContent = 'Registrando ' + (ok + 1) + ' de ' + xs.length + ': ' + tituloItem(i) + '…';
+    try { await registrarNucleo(i, JSON.parse(JSON.stringify(i.tipo === 'entrega' ? i.renglones : i.compras)), []); ok++; }
+    catch (e) { prog.innerHTML = 'Registré ' + ok + ' de ' + xs.length + '. Se detuvo en <b>' + esc(tituloItem(i)) + '</b>: ' + esc(e.message).slice(0, 200) + '<br>Lo demás sigue en la bandeja.'; b.textContent = 'Detenido'; olvidarAnteriores(); cargar(); cargarBandeja(); return; }
+  }
+  vibra([12, 60, 18]); olvidarAnteriores(); cargar(); await cargarBandeja();
+  abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Listo: ' + ok + ' registrados</h3></div><p class="ay" style="text-align:center">Quedan ' + ((BANDEJA && BANDEJA.pendientes.length) || 0) + ' por revisar (los que tienen duda).</p><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Listo</button><button class="btn prim" onclick="verBandeja()">Ver lo que queda</button></div>');
+}
 async function registrarItem(id) {
   const i = itemPorId(id); if (!i) return;
-  const rs = leerRenglones(i), hecho = Object.assign({}, i.hecho || {}), hechos = [];
+  const rs = leerRenglones(i), hechos = [];
   const b = $('btnBand'); b.disabled = true; b.textContent = 'Registrando…';
-  const avance = async k => { hecho[k] = true; i.hecho = hecho; try { await apiBandeja({ accion: 'avance', id, hecho: { [k]: true } }); } catch (e) {} };
   try {
-    if (i.tipo === 'compra') {
-      for (let k = 0; k < rs.length; k++) { if (hecho['c' + k]) continue; const r = rs[k]; hechos.push(await pasoBot({ intencion: 'compra', proveedor: r.proveedor, items: [{ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }] }, i.fecha)); await avance('c' + k); }
-    } else {
-      const asumida = rs.filter(r => r.compraAsumida && r.costo != null && r.kg > 0);
-      if (asumida.length && !hecho.compra) { hechos.push(await pasoBot({ intencion: 'compra', proveedor: null, nota: 'Compra asumida (no estaba anotada)', items: asumida.map(r => ({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.costo })) }, i.fecha)); await avance('compra'); }
-      if (i.pedidos) { for (const p of i.pedidos) { if (hecho[p]) continue; hechos.push(await pasoBot({ intencion: 'entrega', pedido_ref: p }, i.fecha)); await avance(p); } }
-      else if (!hecho.venta) { hechos.push(await pasoBot({ intencion: 'venta', cliente: i.cliente, sede: i.sede || undefined, items: rs.filter(r => r.kg > 0).map(r => Object.assign({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }, r.libre ? { libre: true } : {})) }, i.fecha)); await avance('venta'); }
-    }
-    await apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE, hecho });
+    await registrarNucleo(i, rs, hechos);
     vibra([12, 60, 18]);
     abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado</h3></div>' + hechos.map(t => '<div class="resumen">' + fmt(String(t).replace(/^✅ Registrado\.\n/, '')) + '</div>').join('') + '<div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Listo</button><button class="btn prim" onclick="cargarBandeja().then(verBandeja)">Siguiente</button></div>');
     olvidarAnteriores();
@@ -1025,17 +1051,30 @@ function bandejaHecho() {
 /* ---------- Resumen del mes: cliente por cliente, producto por producto y fruta botada ---------- */
 const nombreMes = m => { const [a, n] = String(m).split('-'); return MESES[+n - 1] + ' ' + a; };
 let mesVer = 'actual';
-function mesTarjeta() {
-  const R = TB.resumenMes && TB.resumenMes.actual;
-  if (!R || !R.clientes.length) return '';
-  const top = R.clientes[0], prod = R.productos[0];
-  return '<button class="card" style="width:100%;margin-top:10px;text-align:left" onclick="verMes(\'actual\')"><div class="fila" style="padding:0;border:0"><div class="av t-verde">' + ic('trend') + '</div><div class="cu"><div class="t">Por cliente y producto</div><div class="s">' + esc(top.cliente) + ' ' + din(top.vendido) + (prod ? ' · más vendido: ' + esc(prod.producto) : '') + '</div></div>' + ic('chev', 'ch') + '</div></button>';
+// Desglose dentro de "Este mes" en Inicio: cliente por cliente y lo que más se vende.
+function mesDesglose() {
+  const RM = TB.resumenMes; if (!RM) return '';
+  let R = RM.actual, nota = '';
+  if (!R.clientes.length && RM.anterior.clientes.length) { R = RM.anterior; nota = 'Este mes aún no tiene ventas registradas; te muestro ' + MESES[+R.mes.slice(5) - 1] + '.'; }
+  const pend = BANDEJA && BANDEJA.pendientes.filter(i => i.tipo === 'entrega').length;
+  let h = '';
+  if (pend) h += '<button class="card band-card" style="margin-top:10px" onclick="verBandeja()"><div class="fila" style="padding:0;border:0"><div class="av t-ambar">' + ic('clip') + '</div><div class="cu"><div class="t">Faltan ' + pend + ' entregas por registrar</div><div class="s">Mientras estén en "Por revisar" no cuentan en lo vendido</div></div>' + ic('chev', 'ch') + '</div></button>';
+  if (!R.clientes.length) return h;
+  const top = R.clientes[0].vendido || 1;
+  h += '<div class="secc" style="margin-top:18px"><h2>Por cliente · ' + MESES[+R.mes.slice(5) - 1] + '</h2><button class="link" onclick="verMes(\'' + (R === RM.actual ? 'actual' : 'anterior') + '\')">Detalle' + ic('chev') + '</button></div>';
+  if (nota) h += '<p class="ay" style="margin:-4px 2px 8px">' + nota + '</p>';
+  h += '<div class="card">' + R.clientes.slice(0, 8).map(c => barraFila(avNombre(c.cliente), c.cliente, c.entregas + ' entrega' + (c.entregas === 1 ? '' : 's') + ' · ganancia ' + din(c.ganancia), din(c.vendido), Math.round(c.vendido / top * 100), Math.round(c.vendido / (R.vendido || 1) * 100) + '%')).join('');
+  if (R.clientes.length > 8) h += '<button class="fila" onclick="verMes()"><div class="cu"><div class="s">y ' + (R.clientes.length - 8) + ' clientes más</div></div>' + ic('chev', 'ch') + '</button>';
+  h += '<div class="fila mes-total"><div class="cu"><div class="t">Total vendido</div><div class="s">Ganancia ' + din(R.ganancia) + '</div></div><div class="der"><div class="num">' + din(R.vendido) + '</div></div></div></div>';
+  const ps = R.productos.slice().sort((x, y) => y.kg - x.kg).slice(0, 4), maxKg = Math.max(...ps.map(x => x.kg), 0.001);
+  if (ps.length) h += '<div class="secc" style="margin-top:18px"><h2>Lo que más se mueve</h2></div><div class="card">' + ps.map(x => barraFila(avProd(x.codigo), x.producto, din(x.vendido) + ' · ganancia ' + din(x.ganancia), kg(x.kg, 'kg'), Math.round(x.kg / maxKg * 100), '')).join('') + '</div>';
+  return h;
 }
 function barraFila(av, titulo, sub, valor, pct, extra) {
   return '<div class="fila mes-fila">' + av + '<div class="cu"><div class="t">' + esc(titulo) + '</div><div class="s">' + sub + '</div><div class="barra"><i style="width:' + Math.max(2, pct) + '%"></i></div></div><div class="der"><div class="num">' + valor + '</div>' + (extra ? '<div class="s">' + extra + '</div>' : '') + '</div></div>';
 }
 function verMes(cual) {
-  mesVer = cual || mesVer;
+  mesVer = typeof cual === 'string' ? cual : mesVer;
   const R = TB.resumenMes && TB.resumenMes[mesVer];
   if (!R) return toast('El resumen todavía no está listo; actualiza en un momento.');
   const queda = Math.round((R.ganancia - R.gastos - R.botado) * 100) / 100;
