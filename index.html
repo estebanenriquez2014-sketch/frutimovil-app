@@ -221,6 +221,13 @@ select.inp{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 5
 .leido .qi{width:46px;height:46px;border-radius:15px;box-shadow:none;background:var(--card)}
 .leido b{display:block;font-size:15px;font-weight:800}.leido span{font-size:12.5px;color:var(--muted);font-weight:600}
 .leido .chip{margin-left:auto}
+.band-card{width:100%;text-align:left;margin-top:12px;border:1.5px solid var(--ambarBg)}
+.band-ren{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--linea,#eee)}
+.band-ren .t{font-weight:700;font-size:14px}
+.band-ren label{display:flex;align-items:center;gap:4px;font-size:12.5px;color:var(--muted)}
+.band-ren .inp{width:64px;padding:8px;text-align:right}
+.band-tot{display:flex;justify-content:space-between;padding-top:10px;font-size:14px}
+.band-foto{width:100%;border-radius:16px;margin-top:6px}
 .duda{display:flex;gap:10px;align-items:flex-start;background:var(--ambarBg);color:var(--ambar);border-radius:16px;padding:12px 14px;font-size:13.5px;font-weight:600;margin-bottom:12px}
 .duda .ic{width:18px;height:18px;margin-top:1px}
 /* Éxito */
@@ -403,7 +410,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.5';
+const VERSION = '3.6';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -479,6 +486,7 @@ let TB = null;
 try { if (!DEMO) TB = JSON.parse(localStorage.getItem('fm_tablero') || 'null'); } catch (e) {}
 async function cargar() {
   $('btnRefrescar').classList.add('gira');
+  cargarBandeja();
   try { TB = await api({ accion: 'tablero' }); try { if (!DEMO) localStorage.setItem('fm_tablero', JSON.stringify(TB)); } catch (e) {} pintar(); }
   catch (e) { if (!TB) $('v-inicio').innerHTML = vacio('alert', esc(e.message)); else toast('Sin conexión: mostrando lo último'); }
   $('btnRefrescar').classList.remove('gira');
@@ -513,6 +521,7 @@ function pintarInicio() {
   if (dias.length) h += '<div class="bars">' + dias.map((d, i) => '<div class="bar' + (d.fecha === hoy ? ' hoy' : '') + '"><i style="height:' + Math.max(5, Math.round(d.vendido / max * 100)) + '%;animation-delay:' + (i * 50) + 'ms"></i><span>' + 'DLMMJVS'[new Date(d.fecha + 'T12:00:00').getDay()] + '</span></div>').join('') + '</div>';
   h += '</div>';
   h += '<div class="rapidas">' + [['documento', 'scan', 'Escanear', 'dest'], ['pedido', 'list', 'Pedido'], ['venta', 'cash', 'Venta'], ['compra', 'receipt', 'Compra']].map(a => '<button onclick="abrirForm(\'' + a[0] + '\')"><span class="qi ' + (a[3] || '') + '">' + ic(a[1]) + '</span>' + a[2] + '</button>').join('') + '</div>';
+  h += bandejaTarjeta();
   h += '<div class="dos"><button class="mini" onclick="ir(\'cobros\')"><div class="et">' + ic('in') + 'Te deben</div><div class="v ' + (N.teDeben > 0 ? 'rojo' : 'verde') + '">' + din(N.teDeben) + '</div><div class="pie">' + (TB.deudas.length ? TB.deudas.length + ' cliente' + (TB.deudas.length > 1 ? 's' : '') : 'Todo cobrado') + '</div></button>';
   h += '<button class="mini" onclick="ir(\'cobros\')"><div class="et">' + ic('out') + 'Debes</div><div class="v">' + din(N.debes) + '</div><div class="pie">' + (TB.debesA.length ? TB.debesA.length + ' proveedor' + (TB.debesA.length > 1 ? 'es' : '') : 'Al día con proveedores') + '</div></button></div>';
 
@@ -875,9 +884,135 @@ async function registrarTodos() {
     DOC_PEND.shift();
   }
   vibra([12, 60, 18]);
+  bandejaHecho();
   abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado' + (hechos.length > 1 ? 's ' + hechos.length + ' pedidos' : '') + '</h3></div>' + hechos.map(t => '<div class="resumen">' + fmt(t) + '</div>').join('') + '<button class="btn prim ancho" onclick="cerrarHoja()">Listo</button>');
   olvidarAnteriores();
   cargar();
+}
+
+/* ---------- Bandeja "Por revisar": lo que llega por WhatsApp hasta que alguien lo registra ---------- */
+// Vive en el servidor del lector de WhatsApp (https://frutimovil.duckdns.org/lector). Usa el mismo link de acceso.
+const LECTOR = 'https://frutimovil.duckdns.org/lector';
+let BANDEJA = null, BAND_DOC = null;
+async function apiBandeja(body) {
+  if (DEMO) return { pendientes: [], recientes: [] };
+  const r = await fetch(LECTOR + '/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ token }, body)) });
+  if (r.status === 401) throw new Error('Este link no es válido para la bandeja.');
+  if (!r.ok) throw new Error('La bandeja no responde (' + r.status + ').');
+  return r.json();
+}
+async function cargarBandeja() {
+  try { BANDEJA = await apiBandeja({ accion: 'lista' }); if (vista === 'inicio' && TB) pintarInicio(); } catch (e) { BANDEJA = null; }
+}
+const fechaCorta = f => { const d = new Date(String(f).slice(0, 10) + 'T12:00:00'); return DIAS[d.getDay()].slice(0, 3) + ' ' + d.getDate() + '/' + (d.getMonth() + 1); };
+const fechaLocal = f => { if (/^\d{4}-\d{2}-\d{2}$/.test(String(f))) return String(f); const d = new Date(f); return isNaN(d) ? String(f).slice(0, 10) : new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+function tituloItem(i) {
+  if (i.tipo === 'entrega') return (i.pedidos ? 'Entrega · ' : 'Venta · ') + i.cliente + (i.sede ? ' · ' + i.sede : '');
+  if (i.tipo === 'compra') return 'Compra de fruta' + (i.compras ? ' · ' + i.compras.map(c => c.proveedor).join(', ') : '');
+  if (i.tipo === 'whatsapp') return (i.archivo ? (/pdf/.test(i.archivo.mime || '') ? 'PDF' : 'Foto') : 'Mensaje') + ' · ' + i.chat.replace(/^\+593987289484$/, 'Mamá');
+  return 'Revisar';
+}
+function iconoItem(i) { return i.tipo === 'entrega' ? 'truck' : i.tipo === 'compra' ? 'receipt' : i.tipo === 'whatsapp' ? (i.archivo ? 'scan' : 'chat') : 'alert'; }
+// Tarjeta en Inicio (solo si hay algo pendiente)
+function bandejaTarjeta() {
+  if (!BANDEJA || !BANDEJA.pendientes.length) return '';
+  const ps = BANDEJA.pendientes, dudas = ps.filter(i => i.dudas && i.dudas.length).length;
+  return '<button class="card band-card" onclick="verBandeja()"><div class="fila" style="padding:0;border:0"><div class="av t-ambar">' + ic('clip') + '</div><div class="cu"><div class="t">Por revisar · ' + ps.length + '</div><div class="s">Llegó por WhatsApp y falta registrarlo' + (dudas ? ' · ' + dudas + ' con duda' : '') + '</div></div>' + ic('chev', 'ch') + '</div></button>';
+}
+function verBandeja() {
+  if (!BANDEJA) return toast('Cargando la bandeja…'), cargarBandeja().then(() => BANDEJA && verBandeja());
+  const ps = BANDEJA.pendientes;
+  let h = '<h3><span class="hi">' + ic('clip') + '</span>Por revisar</h3><p class="ay">Lo que llegó por los grupos de WhatsApp. Toca uno para registrarlo o descartarlo. Lo que tiene <b>duda</b> puede esperar.</p>';
+  if (!ps.length) h += vacio('check', 'No hay nada por revisar');
+  const dias = {};
+  ps.forEach(i => { const f = fechaLocal(i.fecha); (dias[f] = dias[f] || []).push(i); });
+  Object.keys(dias).sort().forEach(f => {
+    h += '<div class="secc" style="margin:14px 2px 6px"><h2 style="font-size:13.5px">' + fechaLarga(f) + '</h2></div><div class="card">';
+    dias[f].forEach(i => { h += '<button class="fila" onclick="verItem(\'' + i.id + '\')"><div class="av' + (i.dudas && i.dudas.length ? ' t-ambar' : '') + '">' + ic(iconoItem(i)) + '</div><div class="cu"><div class="t">' + esc(tituloItem(i)) + '</div><div class="s">' + (i.dudas && i.dudas.length ? '<span class="chip c-ambar">Duda</span> ' : '') + esc(i.tipo === 'whatsapp' ? (i.texto || i.de || '').slice(0, 60) : i.tipo === 'nota' ? (i.texto || '').slice(0, 60) : (i.renglones || i.compras || []).map(r => r.nombre).join(', ')) + '</div></div>' + (i.total ? '<div class="der"><div class="num">' + din(i.total) + '</div></div>' : ic('chev', 'ch')) + '</button>'; });
+    h += '</div>';
+  });
+  if (BANDEJA.recientes && BANDEJA.recientes.length) h += '<div class="secc" style="margin:18px 2px 6px"><h2 style="font-size:13.5px">Ya revisado</h2></div><div class="card">' + BANDEJA.recientes.slice(0, 6).map(i => '<div class="fila"><div class="av">' + ic(i.estado === 'registrado' ? 'check' : 'x') + '</div><div class="cu"><div class="t">' + esc(tituloItem(i)) + '</div><div class="s">' + (i.estado === 'registrado' ? 'Registrado' : 'Descartado') + (i.quien ? ' por ' + esc(i.quien) : '') + '</div></div><button class="link" onclick="reabrirItem(\'' + i.id + '\')">Deshacer</button></div>').join('') + '</div>';
+  abrirHoja(h);
+}
+const itemPorId = id => BANDEJA && [...BANDEJA.pendientes, ...(BANDEJA.recientes || [])].find(i => i.id === id);
+function verItem(id) {
+  const i = itemPorId(id); if (!i) return;
+  let h = '<h3><span class="hi">' + ic(iconoItem(i)) + '</span>' + esc(tituloItem(i)) + '</h3><p class="ay">' + fechaLarga(fechaLocal(i.fecha)) + (i.fuente ? ' · ' + esc(i.fuente) : '') + '</p>';
+  (i.dudas || []).forEach(d => { h += '<div class="duda">' + ic('alert') + '<div>' + esc(d) + '</div></div>'; });
+  if (i.tipo === 'entrega' || i.tipo === 'compra') {
+    const rs = i.tipo === 'entrega' ? i.renglones : i.compras;
+    h += '<div class="card" id="bandRen">' + rs.map((r, k) => '<div class="band-ren"><div class="t">' + esc((i.tipo === 'compra' ? r.proveedor + ' · ' : '') + r.nombre) + '</div><label><input class="inp" inputmode="decimal" data-k="' + k + '" data-c="kg" value="' + r.kg + '"><span>kg</span></label><label><span>$</span><input class="inp" inputmode="decimal" data-k="' + k + '" data-c="precio" value="' + r.precio + '"><span>/kg</span></label></div>').join('') + '<div class="band-tot">Total <b id="bandTot">' + din(i.total) + '</b></div></div>';
+    if (i.pedidos) h += '<p class="ay">Cierra como entregados los pedidos <b>' + esc(i.pedidos.join(', ')) + '</b> que ya estaban en la app.</p>';
+    else if (i.tipo === 'entrega' && rs.some(r => r.compraAsumida)) h += '<p class="ay">Como no hay compra anotada, también registro la compra de esa fruta al costo de siempre.</p>';
+    if (i.hecho && Object.keys(i.hecho).length) h += '<p class="ay">Una parte ya se registró antes; sigo desde donde quedó.</p>';
+    h += '<div class="fila2"><button class="btn sec" onclick="descartarItem(\'' + i.id + '\')">' + ic('x') + 'Descartar</button><button class="btn prim" id="btnBand" onclick="registrarItem(\'' + i.id + '\')">' + ic('check') + 'Registrar</button></div>';
+  } else if (i.tipo === 'whatsapp') {
+    if (i.texto) h += '<div class="resumen">' + (i.de ? '<b>' + esc(i.de) + ':</b> ' : '') + esc(i.texto) + '</div>';
+    if (i.archivo) h += /pdf/.test(i.archivo.mime || '') ? '<a class="btn sec ancho" target="_blank" href="' + LECTOR + '/media/' + encodeURIComponent(i.archivo.guardado) + '?t=' + encodeURIComponent(token) + '">' + ic('file') + 'Abrir PDF</a>' : '<img class="band-foto" src="' + LECTOR + '/media/' + encodeURIComponent(i.archivo.guardado) + '?t=' + encodeURIComponent(token) + '" alt="Foto del mensaje">';
+    h += '<div class="fila2" style="margin-top:12px"><button class="btn sec" onclick="descartarItem(\'' + i.id + '\')">' + ic('x') + 'No es nada</button>' + (i.archivo ? '<button class="btn prim" onclick="leerItem(\'' + i.id + '\')">' + ic('spark') + 'Leer con IA</button>' : '<button class="btn prim" onclick="BAND_DOC=\'' + i.id + '\';abrirHoja(\'\');cerrarHoja();setTimeout(()=>{$(\'fab\').click()},250)">' + ic('plus') + 'Anotar</button>') + '</div>';
+  } else {
+    h += '<div class="resumen">' + esc(i.texto || '') + '</div><div class="fila2"><button class="btn sec" onclick="descartarItem(\'' + i.id + '\')">' + ic('x') + 'Descartar</button><button class="btn prim" onclick="BAND_DOC=\'' + i.id + '\';$(\'fab\').click()">' + ic('plus') + 'Anotar</button></div>';
+  }
+  abrirHoja(h);
+  const caja = $('bandRen');
+  if (caja) caja.oninput = () => { const t = leerRenglones(i).reduce((s, r) => s + r.kg * r.precio, 0); $('bandTot').textContent = din(t); };
+}
+function leerRenglones(i) {
+  const rs = JSON.parse(JSON.stringify(i.tipo === 'entrega' ? i.renglones : i.compras));
+  document.querySelectorAll('#bandRen input').forEach(x => { const v = numv(x.value); if (v != null) rs[x.dataset.k][x.dataset.c] = v; });
+  return rs;
+}
+async function pasoBot(I) {
+  let d = await api({ accion: 'mensaje', interpretacion: I });
+  if (d.botones && d.botones.length) d = await api({ accion: 'mensaje', boton_id: 'si' });
+  if (!/^✅/.test(String(d.texto || ''))) throw Object.assign(new Error(d.texto || 'No se pudo registrar'), { bot: true });
+  return d.texto;
+}
+async function registrarItem(id) {
+  const i = itemPorId(id); if (!i) return;
+  const rs = leerRenglones(i), hecho = Object.assign({}, i.hecho || {}), hechos = [];
+  const b = $('btnBand'); b.disabled = true; b.textContent = 'Registrando…';
+  const avance = async k => { hecho[k] = true; i.hecho = hecho; try { await apiBandeja({ accion: 'avance', id, hecho: { [k]: true } }); } catch (e) {} };
+  try {
+    if (i.tipo === 'compra') {
+      for (let k = 0; k < rs.length; k++) { if (hecho['c' + k]) continue; const r = rs[k]; hechos.push(await pasoBot({ intencion: 'compra', proveedor: r.proveedor, items: [{ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }] })); await avance('c' + k); }
+    } else {
+      const asumida = rs.filter(r => r.compraAsumida && r.costo != null && r.kg > 0);
+      if (asumida.length && !hecho.compra) { hechos.push(await pasoBot({ intencion: 'compra', proveedor: null, nota: 'Compra asumida (no estaba anotada)', items: asumida.map(r => ({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.costo })) })); await avance('compra'); }
+      if (i.pedidos) { for (const p of i.pedidos) { if (hecho[p]) continue; hechos.push(await pasoBot({ intencion: 'entrega', pedido_ref: p })); await avance(p); } }
+      else if (!hecho.venta) { hechos.push(await pasoBot({ intencion: 'venta', cliente: i.cliente, sede: i.sede || undefined, items: rs.filter(r => r.kg > 0).map(r => Object.assign({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }, r.libre ? { libre: true } : {})) })); await avance('venta'); }
+    }
+    await apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE, nota: 'Fecha real ' + fechaLocal(i.fecha), hecho });
+    vibra([12, 60, 18]);
+    abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado</h3></div>' + hechos.map(t => '<div class="resumen">' + fmt(String(t).replace(/^✅ Registrado\.\n/, '')) + '</div>').join('') + '<div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Listo</button><button class="btn prim" onclick="cargarBandeja().then(verBandeja)">Siguiente</button></div>');
+    olvidarAnteriores();
+    cargar(); cargarBandeja();
+  } catch (e) {
+    abrirHoja('<h3><span class="hi">' + ic('alert') + '</span>Falta algo</h3>' + (hechos.length ? '<p class="ay">Ya registré ' + hechos.length + ' parte' + (hechos.length > 1 ? 's' : '') + '; lo demás queda en la bandeja.</p>' : '') + '<div class="resumen">' + fmt(e.message) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Dejarlo</button><button class="btn prim" onclick="verItem(\'' + id + '\')">' + ic('pencil') + 'Volver</button></div>');
+    if (hechos.length) cargar();
+  }
+}
+async function descartarItem(id) {
+  try { await apiBandeja({ accion: 'marcar', id, estado: 'descartado', quien: NOMBRE }); toast('Descartado'); await cargarBandeja(); verBandeja(); } catch (e) { toast(e.message); }
+}
+async function reabrirItem(id) {
+  try { await apiBandeja({ accion: 'marcar', id, estado: 'pendiente', quien: NOMBRE }); await cargarBandeja(); verBandeja(); } catch (e) { toast(e.message); }
+}
+// Foto o PDF de WhatsApp → al lector de la app (el mismo de "Escanear"); al registrar, sale de la bandeja.
+async function leerItem(id) {
+  const i = itemPorId(id); if (!i) return;
+  BAND_DOC = id;
+  abrirHoja('<div class="leyendo"><div class="papel"><div class="pdf">' + ic('file') + '<span>' + esc(i.archivo.nombre || 'documento') + '</span></div><i class="laser"></i></div><div class="paso">Leyendo con inteligencia artificial…</div><small>Suele tardar entre 5 y 15 segundos</small><div class="prog"><i></i></div></div>');
+  try {
+    const a = await apiBandeja({ accion: 'archivo', id });
+    const cli = /hotel/i.test(i.chat) ? 'Hotel' : /tennis|tenis/i.test(i.chat) ? 'Club' : /uko/i.test(i.chat) ? 'Uko' : /datu/i.test(i.chat) ? 'Datu Deli' : '';
+    mostrarLeido(await api({ accion: 'documento', cliente: cli, archivo: a }));
+  } catch (e) { abrirHoja('<h3><span class="hi">' + ic('alert') + '</span>No se pudo leer</h3><div class="resumen">' + esc(e.message) + '</div><button class="btn sec ancho" onclick="verItem(\'' + id + '\')">Volver</button>'); }
+}
+function bandejaHecho() {
+  if (!BAND_DOC) return;
+  const id = BAND_DOC; BAND_DOC = null;
+  apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE }).then(cargarBandeja).catch(() => {});
 }
 
 /* ---------- Confirmar y registrar ---------- */
@@ -894,6 +1029,7 @@ async function responder(id) {
     if (despuesDeAnular && /Anulado/.test(d.texto)) { const pre = despuesDeAnular; despuesDeAnular = null; await cargar(); toast('Venta anulada. Ahora anótalo como pedido'); return abrirForm('pedido', pre); }
     vibra([12, 60, 18]);
     if (DOC_EDIT !== null) { DOC_PEND.splice(DOC_EDIT, 1); DOC_EDIT = null; }
+    if (!DOC_PEND.length) bandejaHecho();
     abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado</h3></div><div class="resumen">' + fmt(String(d.texto).replace(/^✅ Registrado\.\n/, '')) + '</div><div class="fila2">' + (DOC_PEND.length ? '<button class="btn sec" onclick="mostrarVariosPedidos()">Seguir (' + DOC_PEND.length + ' más)</button>' : '<button class="btn sec" onclick="cerrarHoja()">Listo</button>') + '<button class="btn prim" id="btnCompro" disabled>Comprobante…</button></div><div id="waPedido">' + botonWhatsApp(d.texto) + '</div>');
     olvidarAnteriores(); // ya quedó registrado: no se vuelve al formulario ni a la confirmación
     await cargar();
