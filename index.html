@@ -228,6 +228,11 @@ select.inp{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 5
 .band-ren .inp{width:64px;padding:8px;text-align:right}
 .band-tot{display:flex;justify-content:space-between;padding-top:10px;font-size:14px}
 .band-foto{width:100%;border-radius:16px;margin-top:6px}
+.mes-fila .barra{margin-top:8px;height:5px}
+.mes-fila .der .s{font-size:11.5px;color:var(--muted);text-align:right}
+.rep{align-items:flex-start}
+.rep-bot{display:flex;gap:8px;margin-top:10px}
+.rep-bot .btn{flex:1;padding:9px 10px;font-size:13.5px}
 .duda{display:flex;gap:10px;align-items:flex-start;background:var(--ambarBg);color:var(--ambar);border-radius:16px;padding:12px 14px;font-size:13.5px;font-weight:600;margin-bottom:12px}
 .duda .ic{width:18px;height:18px;margin-top:1px}
 /* Éxito */
@@ -410,7 +415,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.6';
+const VERSION = '3.7';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -529,8 +534,8 @@ function pintarInicio() {
   const at = [];
   TB.alertas.forEach(a => at.push('<button class="fila" onclick="verProducto(\'' + a.codigo + '\')">' + avProd(a.codigo) + '<div class="cu"><div class="t">' + esc(a.nombre) + ' · ' + kg(a.kg, a.unidad) + '</div><div class="s" style="margin-top:4px"><span class="chip ' + (a.estado === 'hoy' ? 'c-rojo">Vence hoy' : 'c-ambar">Vence mañana') + '</span></div></div>' + ic('chev', 'ch') + '</button>'));
   const atras = TB.pedidos.filter(p => p.entrega < hoy), paraHoy = TB.pedidos.filter(p => p.entrega === hoy);
-  if (atras.length) at.push('<button class="fila" onclick="filtroPed=\'atrasados\';pintarPedidos();ir(\'pedidos\')"><div class="av t-rojo">' + ic('clock') + '</div><div class="cu"><div class="t">' + atras.length + ' pedido' + (atras.length > 1 ? 's' : '') + ' sin entregar</div><div class="s">' + esc(atras.slice(0, 3).map(p => p.cliente).join(', ')) + '</div></div>' + ic('chev', 'ch') + '</button>');
-  if (paraHoy.length) at.push('<button class="fila" onclick="filtroPed=\'hoy\';pintarPedidos();ir(\'pedidos\')"><div class="av t-verde">' + ic('truck') + '</div><div class="cu"><div class="t">' + paraHoy.length + ' entrega' + (paraHoy.length > 1 ? 's' : '') + ' para hoy</div><div class="s">' + esc(paraHoy.slice(0, 3).map(p => p.cliente).join(', ')) + '</div></div>' + ic('chev', 'ch') + '</button>');
+  if (atras.length) at.push('<button class="fila" onclick="repasarEntregas()"><div class="av t-rojo">' + ic('clock') + '</div><div class="cu"><div class="t">' + atras.length + ' pedido' + (atras.length > 1 ? 's' : '') + ' sin marcar como entregado' + (atras.length > 1 ? 's' : '') + '</div><div class="s">¿Ya los llevaste? Toca para repasar · ' + esc(atras.slice(0, 3).map(p => p.cliente).join(', ')) + '</div></div>' + ic('chev', 'ch') + '</button>');
+  if (paraHoy.length) at.push('<button class="fila" onclick="repasarEntregas()"><div class="av t-verde">' + ic('truck') + '</div><div class="cu"><div class="t">' + paraHoy.length + ' entrega' + (paraHoy.length > 1 ? 's' : '') + ' para hoy</div><div class="s">' + esc(paraHoy.slice(0, 3).map(p => p.cliente).join(', ')) + '</div></div>' + ic('chev', 'ch') + '</button>');
   TB.deudas.filter(d => d.dias >= 8).slice(0, 2).forEach(d => at.push('<button class="fila" onclick="ir(\'cobros\')">' + avNombre(d.cliente) + '<div class="cu"><div class="t">' + esc(d.cliente) + ' debe ' + din(d.debe) + '</div><div class="s">Hace ' + d.dias + ' días</div></div>' + ic('chev', 'ch') + '</button>'));
   if (at.length) h += '<div class="secc"><h2>Para hoy</h2></div><div class="card">' + at.join('') + '</div>';
 
@@ -547,6 +552,7 @@ function pintarInicio() {
 
   h += '<div class="secc"><h2>Este mes</h2></div><div class="dos" style="margin-top:0"><div class="mini"><div class="et">' + ic('trend') + 'Vendido</div><div class="v">' + din(N.mes.vendido) + '</div><div class="pie">Ganancia ' + din(N.mes.ganancia) + '</div></div><div class="mini"><div class="et">' + ic('trash') + 'Fruta botada</div><div class="v ' + (N.mes.botado > 0 ? 'rojo' : 'verde') + '">' + din(N.mes.botado) + '</div><div class="pie">' + (N.mes.botado > 0 ? 'Plata perdida' : 'Nada botado') + '</div></div></div>';
   if (N.mes.gastos != null) h += '<button class="card" style="width:100%;margin-top:10px;text-align:left" onclick="verGastos()"><div class="fila" style="padding:0;border:0"><div class="av">' + ic('out') + '</div><div class="cu"><div class="t">Ganancia real ' + din(N.mes.neta) + '</div><div class="s">Gastos del mes ' + din(N.mes.gastos) + ' · toca para anotar uno</div></div>' + ic('chev', 'ch') + '</div></button>';
+  h += mesTarjeta();
   if (TB.actividad.length) h += '<div class="secc"><h2>Lo último</h2><button class="link" onclick="verMovimientos()">Comprobantes' + ic('chev') + '</button></div><div class="card">' + filasMovimientos(TB.actividad.slice(0, 5)) + '</div>';
   $('v-inicio').innerHTML = h;
   contar($('heroNum'), N.semana.vendido);
@@ -962,7 +968,8 @@ function leerRenglones(i) {
   document.querySelectorAll('#bandRen input').forEach(x => { const v = numv(x.value); if (v != null) rs[x.dataset.k][x.dataset.c] = v; });
   return rs;
 }
-async function pasoBot(I) {
+async function pasoBot(I, fecha) {
+  if (fecha) I = Object.assign({ fecha_real: fechaLocal(fecha) }, I);
   let d = await api({ accion: 'mensaje', interpretacion: I });
   if (d.botones && d.botones.length) d = await api({ accion: 'mensaje', boton_id: 'si' });
   if (!/^✅/.test(String(d.texto || ''))) throw Object.assign(new Error(d.texto || 'No se pudo registrar'), { bot: true });
@@ -975,14 +982,14 @@ async function registrarItem(id) {
   const avance = async k => { hecho[k] = true; i.hecho = hecho; try { await apiBandeja({ accion: 'avance', id, hecho: { [k]: true } }); } catch (e) {} };
   try {
     if (i.tipo === 'compra') {
-      for (let k = 0; k < rs.length; k++) { if (hecho['c' + k]) continue; const r = rs[k]; hechos.push(await pasoBot({ intencion: 'compra', proveedor: r.proveedor, items: [{ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }] })); await avance('c' + k); }
+      for (let k = 0; k < rs.length; k++) { if (hecho['c' + k]) continue; const r = rs[k]; hechos.push(await pasoBot({ intencion: 'compra', proveedor: r.proveedor, items: [{ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }] }, i.fecha)); await avance('c' + k); }
     } else {
       const asumida = rs.filter(r => r.compraAsumida && r.costo != null && r.kg > 0);
-      if (asumida.length && !hecho.compra) { hechos.push(await pasoBot({ intencion: 'compra', proveedor: null, nota: 'Compra asumida (no estaba anotada)', items: asumida.map(r => ({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.costo })) })); await avance('compra'); }
-      if (i.pedidos) { for (const p of i.pedidos) { if (hecho[p]) continue; hechos.push(await pasoBot({ intencion: 'entrega', pedido_ref: p })); await avance(p); } }
-      else if (!hecho.venta) { hechos.push(await pasoBot({ intencion: 'venta', cliente: i.cliente, sede: i.sede || undefined, items: rs.filter(r => r.kg > 0).map(r => Object.assign({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }, r.libre ? { libre: true } : {})) })); await avance('venta'); }
+      if (asumida.length && !hecho.compra) { hechos.push(await pasoBot({ intencion: 'compra', proveedor: null, nota: 'Compra asumida (no estaba anotada)', items: asumida.map(r => ({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.costo })) }, i.fecha)); await avance('compra'); }
+      if (i.pedidos) { for (const p of i.pedidos) { if (hecho[p]) continue; hechos.push(await pasoBot({ intencion: 'entrega', pedido_ref: p }, i.fecha)); await avance(p); } }
+      else if (!hecho.venta) { hechos.push(await pasoBot({ intencion: 'venta', cliente: i.cliente, sede: i.sede || undefined, items: rs.filter(r => r.kg > 0).map(r => Object.assign({ producto: r.producto, cantidad: r.kg, unidad: 'kg', precio_unitario: r.precio }, r.libre ? { libre: true } : {})) }, i.fecha)); await avance('venta'); }
     }
-    await apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE, nota: 'Fecha real ' + fechaLocal(i.fecha), hecho });
+    await apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE, hecho });
     vibra([12, 60, 18]);
     abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Registrado</h3></div>' + hechos.map(t => '<div class="resumen">' + fmt(String(t).replace(/^✅ Registrado\.\n/, '')) + '</div>').join('') + '<div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Listo</button><button class="btn prim" onclick="cargarBandeja().then(verBandeja)">Siguiente</button></div>');
     olvidarAnteriores();
@@ -1013,6 +1020,61 @@ function bandejaHecho() {
   if (!BAND_DOC) return;
   const id = BAND_DOC; BAND_DOC = null;
   apiBandeja({ accion: 'marcar', id, estado: 'registrado', quien: NOMBRE }).then(cargarBandeja).catch(() => {});
+}
+
+/* ---------- Resumen del mes: cliente por cliente, producto por producto y fruta botada ---------- */
+const nombreMes = m => { const [a, n] = String(m).split('-'); return MESES[+n - 1] + ' ' + a; };
+let mesVer = 'actual';
+function mesTarjeta() {
+  const R = TB.resumenMes && TB.resumenMes.actual;
+  if (!R || !R.clientes.length) return '';
+  const top = R.clientes[0], prod = R.productos[0];
+  return '<button class="card" style="width:100%;margin-top:10px;text-align:left" onclick="verMes(\'actual\')"><div class="fila" style="padding:0;border:0"><div class="av t-verde">' + ic('trend') + '</div><div class="cu"><div class="t">Por cliente y producto</div><div class="s">' + esc(top.cliente) + ' ' + din(top.vendido) + (prod ? ' · más vendido: ' + esc(prod.producto) : '') + '</div></div>' + ic('chev', 'ch') + '</div></button>';
+}
+function barraFila(av, titulo, sub, valor, pct, extra) {
+  return '<div class="fila mes-fila">' + av + '<div class="cu"><div class="t">' + esc(titulo) + '</div><div class="s">' + sub + '</div><div class="barra"><i style="width:' + Math.max(2, pct) + '%"></i></div></div><div class="der"><div class="num">' + valor + '</div>' + (extra ? '<div class="s">' + extra + '</div>' : '') + '</div></div>';
+}
+function verMes(cual) {
+  mesVer = cual || mesVer;
+  const R = TB.resumenMes && TB.resumenMes[mesVer];
+  if (!R) return toast('El resumen todavía no está listo; actualiza en un momento.');
+  const queda = Math.round((R.ganancia - R.gastos - R.botado) * 100) / 100;
+  const pctDe = (v, tot) => tot > 0 ? Math.round(v / tot * 100) : 0;
+  let h = '<h3><span class="hi">' + ic('trend') + '</span>Resumen de ' + nombreMes(R.mes) + '</h3>';
+  h += '<div class="seg"><button type="button" class="' + (mesVer === 'actual' ? 'on' : '') + '" onclick="verMes(\'actual\')">Este mes</button><button type="button" class="' + (mesVer === 'anterior' ? 'on' : '') + '" onclick="verMes(\'anterior\')">Mes pasado</button></div>';
+  h += '<div class="dos" style="margin-top:0"><div class="mini"><div class="et">' + ic('trend') + 'Vendido</div><div class="v">' + din(R.vendido) + '</div><div class="pie">Ganancia de la fruta ' + din(R.ganancia) + '</div></div><div class="mini"><div class="et">' + ic('cash') + 'Te queda</div><div class="v ' + (queda >= 0 ? 'verde' : 'rojo') + '">' + din(queda) + '</div><div class="pie">Ya restados gastos ' + din(R.gastos) + ' y botado ' + din(R.botado) + '</div></div></div>';
+  h += '<p class="ay" style="margin-top:8px">Compraste fruta por ' + din(R.compras) + ' este periodo.</p>';
+  h += '<div class="secc" style="margin:16px 2px 6px"><h2 style="font-size:15px">Por cliente</h2></div>';
+  h += R.clientes.length ? '<div class="card">' + R.clientes.map(c => barraFila(avNombre(c.cliente), c.cliente, c.entregas + ' entrega' + (c.entregas === 1 ? '' : 's') + ' · ' + kg(c.kg, 'kg') + ' · ganancia ' + din(c.ganancia), din(c.vendido), pctDe(c.vendido, R.clientes[0].vendido), pctDe(c.vendido, R.vendido) + '%')).join('') + '</div>' : vacio('list', 'Sin ventas este periodo');
+  h += '<div class="secc" style="margin:16px 2px 6px"><h2 style="font-size:15px">Por producto</h2></div>';
+  if (R.productos.length) { const maxKg = Math.max(...R.productos.map(p => p.kg), 0.001); h += '<div class="card">' + R.productos.slice().sort((a, b) => b.kg - a.kg).map(p => barraFila(avProd(p.codigo), p.producto, 'ganancia ' + din(p.ganancia) + ' · ' + din(p.vendido), kg(p.kg, 'kg'), pctDe(p.kg, maxKg), pctDe(p.vendido, R.vendido) + '% de la plata')).join('') + '</div>'; }
+  else h += vacio('list', 'Sin ventas este periodo');
+  h += '<div class="secc" style="margin:16px 2px 6px"><h2 style="font-size:15px">Fruta botada</h2></div>';
+  h += R.botadoProd.length ? '<div class="card">' + R.botadoProd.map(b => '<div class="fila">' + avProd(b.codigo) + '<div class="cu"><div class="t">' + esc(b.producto) + '</div><div class="s">' + kg(b.kg, 'kg') + '</div></div><div class="der"><div class="num rojo">' + din(b.costo) + '</div></div></div>').join('') + '</div>' : vacio('check', 'Nada botado');
+  abrirHoja(h);
+}
+
+/* ---------- Repasar entregas: pedidos de hoy o de días pasados que siguen pendientes ---------- */
+function repasarEntregas() {
+  const hoy = hoyISO(), ps = TB.pedidos.filter(p => p.entrega <= hoy);
+  let h = '<h3><span class="hi">' + ic('truck') + '</span>¿Ya se entregaron?</h3><p class="ay">Toca <b>Entregado</b> en lo que ya llevaste. Se anota con el día en que tocaba la entrega. Si no se entregó, toca <b>No</b> y se cancela el pedido.</p>';
+  if (!ps.length) h += vacio('check', 'Todo al día');
+  else h += '<div class="card">' + ps.map(p => '<div class="fila rep" id="rep-' + esc(p.id) + '">' + avNombre(p.cliente) + '<div class="cu"><div class="t">' + esc(p.cliente) + ' · ' + din(p.total) + '</div><div class="s">' + fechaLarga(p.entrega) + ' · ' + esc(p.items.map(i => i.producto).join(', ')) + '</div><div class="rep-bot"><button class="btn sec" onclick="repasar(\'' + esc(p.id) + '\',false)">' + ic('x') + 'No</button><button class="btn prim" onclick="repasar(\'' + esc(p.id) + '\',true)">' + ic('check') + 'Entregado</button></div></div></div>').join('') + '</div>';
+  abrirHoja(h);
+}
+async function repasar(id, entregado) {
+  const p = TB.pedidos.find(x => x.id === id), fila = $('rep-' + id); if (!p || !fila) return;
+  fila.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  const pie = fila.querySelector('.rep-bot');
+  pie.innerHTML = '<span class="s">' + (entregado ? 'Anotando la entrega…' : 'Cancelando…') + '</span>';
+  try {
+    await pasoBot(entregado ? { intencion: 'entrega', pedido_ref: id } : { intencion: 'cancelar pedido', pedido_ref: id }, p.entrega < hoyISO() ? p.entrega : null);
+    pie.innerHTML = '<span class="chip ' + (entregado ? 'c-verde">Entregado' : 'c-gris">Cancelado') + '</span>';
+    TB.pedidos = TB.pedidos.filter(x => x.id !== id);
+    vibra(12); olvidarAnteriores(); clearTimeout(repasar.t); repasar.t = setTimeout(cargar, 1500);
+  } catch (e) {
+    pie.innerHTML = '<span class="s rojo">' + esc(e.message).slice(0, 160) + '</span>';
+  }
 }
 
 /* ---------- Confirmar y registrar ---------- */
