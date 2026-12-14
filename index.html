@@ -519,6 +519,15 @@ function pintar() {
   const nb = TB.pedidos.length; $('bPed').style.display = nb ? 'grid' : 'none'; $('bPed').textContent = nb;
   primeraVez = false;
 }
+const PLAZO_PROV = { aviso: 15, vence: 30 };
+function chipProv(d) {
+  if (d.dias == null) return 'Proveedor';
+  const resta = PLAZO_PROV.vence - d.dias;
+  if (resta <= 0) return '<span class="chip c-rojo">Se pasó del mes · hace ' + d.dias + ' días</span>';
+  if (d.dias >= PLAZO_PROV.aviso) return '<span class="chip c-ambar">Hace ' + d.dias + ' días · quedan ' + resta + ' día' + (resta === 1 ? '' : 's') + '</span>';
+  if (!d.desde) return 'Hace ' + d.dias + ' día' + (d.dias === 1 ? '' : 's');
+  return 'Hace ' + d.dias + ' día' + (d.dias === 1 ? '' : 's') + ' · pagar hasta el ' + fechaCorta(new Date(new Date(d.desde + 'T12:00:00').getTime() + PLAZO_PROV.vence * 864e5).toISOString());
+}
 function pintarInicio() {
   const N = TB.numeros, hoy = hoyISO(), dias = N.dias || [];
   const max = Math.max(1, ...dias.map(d => d.vendido));
@@ -538,6 +547,8 @@ function pintarInicio() {
   const atras = TB.pedidos.filter(p => p.entrega < hoy), paraHoy = TB.pedidos.filter(p => p.entrega === hoy);
   if (atras.length) at.push('<button class="fila" onclick="repasarEntregas()"><div class="av t-rojo">' + ic('clock') + '</div><div class="cu"><div class="t">' + atras.length + ' pedido' + (atras.length > 1 ? 's' : '') + ' sin marcar como entregado' + (atras.length > 1 ? 's' : '') + '</div><div class="s">¿Ya los llevaste? Toca para repasar · ' + esc(atras.slice(0, 3).map(p => p.cliente).join(', ')) + '</div></div>' + ic('chev', 'ch') + '</button>');
   if (paraHoy.length) at.push('<button class="fila" onclick="repasarEntregas()"><div class="av t-verde">' + ic('truck') + '</div><div class="cu"><div class="t">' + paraHoy.length + ' entrega' + (paraHoy.length > 1 ? 's' : '') + ' para hoy</div><div class="s">' + esc(paraHoy.slice(0, 3).map(p => p.cliente).join(', ')) + '</div></div>' + ic('chev', 'ch') + '</button>');
+  // Proveedores: les pagan a 15 días o un mes. Aviso desde el día 15, en rojo desde el 30 (solo si el servidor manda 'dias').
+  TB.debesA.filter(d => d.dias >= PLAZO_PROV.aviso).sort((a, b) => b.dias - a.dias).slice(0, 3).forEach(d => at.push('<button class="fila" onclick="ir(\'cobros\')">' + avNombre(d.proveedor) + '<div class="cu"><div class="t">Toca pagar a ' + esc(d.proveedor) + ' ' + din(d.debe) + '</div><div class="s" style="margin-top:4px">' + chipProv(d) + '</div></div>' + ic('chev', 'ch') + '</button>'));
   TB.deudas.filter(d => d.dias >= 8).slice(0, 2).forEach(d => at.push('<button class="fila" onclick="ir(\'cobros\')">' + avNombre(d.cliente) + '<div class="cu"><div class="t">' + esc(d.cliente) + ' debe ' + din(d.debe) + '</div><div class="s">Hace ' + d.dias + ' días</div></div>' + ic('chev', 'ch') + '</button>'));
   if (at.length) h += '<div class="secc"><h2>Para hoy</h2></div><div class="card">' + at.join('') + '</div>';
 
@@ -648,7 +659,7 @@ function pintarCobros() {
   if (TB.deudas.length) { h += '<div class="card">'; TB.deudas.forEach(d => { h += '<div class="fila">' + avNombre(d.cliente) + '<div class="cu"><div class="t">' + esc(d.cliente) + '</div><div class="s">' + d.ventas + ' venta' + (d.ventas > 1 ? 's' : '') + ' · ' + (d.dias === 0 ? 'desde hoy' : 'hace ' + d.dias + ' día' + (d.dias > 1 ? 's' : '')) + (d.atrasado ? ' · <b class="rojo">atrasado (paga a ' + d.plazo + ' días)</b>' : d.plazo ? ' · paga a ' + d.plazo + ' días' : '') + '</div></div><div class="der"><div class="num ' + (d.atrasado || (!d.plazo && d.dias >= 8) ? 'rojo' : '') + '">' + din(d.debe) + '</div><button class="chip c-vino liso" style="margin-top:5px" onclick="abrirForm(\'cobro\',{cliente:\'' + js(d.cliente) + '\',monto:' + d.debe + '})">Cobrar</button></div></div>'; }); h += '</div>'; }
   else h += vacio('check', 'Nadie te debe');
   h += '<div class="secc"><h2>Lo que debes</h2><button class="link" onclick="abrirForm(\'pago\')">Registrar pago' + ic('chev') + '</button></div>';
-  if (TB.debesA.length) { h += '<div class="card">'; TB.debesA.forEach(d => { h += '<div class="fila">' + avNombre(d.proveedor) + '<div class="cu"><div class="t">' + esc(d.proveedor) + '</div><div class="s">Proveedor</div></div><div class="der"><div class="num">' + din(d.debe) + '</div><button class="chip c-vino liso" style="margin-top:5px" onclick="abrirForm(\'pago\',{proveedor:\'' + js(d.proveedor) + '\',monto:' + d.debe + '})">Pagar</button></div></div>'; }); h += '</div>'; }
+  if (TB.debesA.length) { h += '<div class="card">'; TB.debesA.forEach(d => { h += '<div class="fila">' + avNombre(d.proveedor) + '<div class="cu"><div class="t">' + esc(d.proveedor) + '</div><div class="s">' + (d.dias != null ? chipProv(d) : 'Proveedor') + '</div></div><div class="der"><div class="num">' + din(d.debe) + '</div><button class="chip c-vino liso" style="margin-top:5px" onclick="abrirForm(\'pago\',{proveedor:\'' + js(d.proveedor) + '\',monto:' + d.debe + '})">Pagar</button></div></div>'; }); h += '</div>'; }
   else h += vacio('check', 'No le debes a nadie');
   $('v-cobros').innerHTML = h;
 }
@@ -941,7 +952,7 @@ function verBandeja() {
     dias[f].forEach(i => { h += '<button class="fila" onclick="verItem(\'' + i.id + '\')"><div class="av' + (i.dudas && i.dudas.length ? ' t-ambar' : '') + '">' + ic(iconoItem(i)) + '</div><div class="cu"><div class="t">' + esc(tituloItem(i)) + '</div><div class="s">' + (i.dudas && i.dudas.length ? '<span class="chip c-ambar">Duda</span> ' : '') + esc(i.tipo === 'whatsapp' ? (i.texto || i.de || '').slice(0, 60) : i.tipo === 'nota' ? (i.texto || '').slice(0, 60) : (i.renglones || i.compras || []).map(r => r.nombre).join(', ')) + '</div></div>' + (i.total ? '<div class="der"><div class="num">' + din(i.total) + '</div></div>' : ic('chev', 'ch')) + '</button>'; });
     h += '</div>';
   });
-  if (BANDEJA.recientes && BANDEJA.recientes.length) h += '<div class="secc" style="margin:18px 2px 6px"><h2 style="font-size:13.5px">Ya revisado</h2></div><div class="card">' + BANDEJA.recientes.slice(0, 6).map(i => '<div class="fila"><div class="av">' + ic(i.estado === 'registrado' ? 'check' : 'x') + '</div><div class="cu"><div class="t">' + esc(tituloItem(i)) + '</div><div class="s">' + (i.estado === 'registrado' ? 'Registrado' : 'Descartado') + (i.quien ? ' por ' + esc(i.quien) : '') + '</div></div><button class="link" onclick="reabrirItem(\'' + i.id + '\')">Deshacer</button></div>').join('') + '</div>';
+  if (BANDEJA.recientes && BANDEJA.recientes.length) h += '<div class="secc" style="margin:18px 2px 6px"><h2 style="font-size:13.5px">Ya revisado</h2></div><div class="card">' + BANDEJA.recientes.slice(0, 6).map(i => '<div class="fila"><div class="av">' + ic(i.estado === 'registrado' ? 'check' : 'x') + '</div><div class="cu"><div class="t">' + esc(tituloItem(i)) + '</div><div class="s">' + (i.estado === 'registrado' ? (i.quien === 'Automático' ? 'Anotado solo por el bot' : 'Registrado') : 'Descartado') + (i.quien && i.quien !== 'Automático' ? ' por ' + esc(i.quien) : '') + '</div></div><button class="link" onclick="reabrirItem(\'' + i.id + '\')">Deshacer</button></div>').join('') + '</div>';
   abrirHoja(h);
 }
 const itemPorId = id => BANDEJA && [...BANDEJA.pendientes, ...(BANDEJA.recientes || [])].find(i => i.id === id);

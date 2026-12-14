@@ -37,7 +37,7 @@
     resumenMes: { actual: { mes: dia(0).slice(0, 7), vendido: 4920.75, ganancia: 1580.2, compras: 3150, gastos: 34.5, botado: 14.4, clientes: [{ cliente: 'Hotel', vendido: 1820.4, ganancia: 590.1, kg: 610, entregas: 9 }, { cliente: 'Club', vendido: 1104.3, ganancia: 402, kg: 260, entregas: 8 }, { cliente: 'Datu Deli', vendido: 830.55, ganancia: 270.5, kg: 140, entregas: 7 }, { cliente: 'Círculo Militar', vendido: 615.2, ganancia: 205.6, kg: 120, entregas: 4 }, { cliente: 'Uko', vendido: 412.3, ganancia: 92, kg: 170, entregas: 8 }, { cliente: 'Cliente final', vendido: 138, ganancia: 20, kg: 14, entregas: 6 }], productos: [{ producto: 'Fresa Grande', codigo: 'FRE-GR', vendido: 1210, ganancia: 470, kg: 520 }, { producto: 'Frambuesa Primera', codigo: 'FRA-PR', vendido: 2150, ganancia: 690, kg: 180 }, { producto: 'Arándano', codigo: 'ARA-01', vendido: 1380, ganancia: 380, kg: 112 }, { producto: 'Mora', codigo: 'MOR-01', vendido: 180.75, ganancia: 40.2, kg: 30 }], botadoProd: [{ producto: 'Fresa Grande', codigo: 'FRE-GR', kg: 4, costo: 5.6 }, { producto: 'Mora', codigo: 'MOR-01', kg: 2, costo: 8.8 }] }, anterior: { mes: '2026-11', vendido: 0, ganancia: 0, compras: 0, gastos: 0, botado: 0, clientes: [], productos: [], botadoProd: [] } },
     stock, pedidos,
     deudas: [{ cliente: 'Hotel', debe: 186.4, ventas: 2, desde: dia(-9), dias: 9 }, { cliente: 'Uko', debe: 72, ventas: 1, desde: dia(-3), dias: 3 }, { cliente: 'Chorigol', debe: 48.5, ventas: 1, desde: dia(-1), dias: 1 }],
-    debesA: [{ proveedor: 'Fabricio', debe: 96 }, { proveedor: 'Lidia', debe: 60 }],
+    debesA: [{ proveedor: 'Fabricio', debe: 96, desde: dia(-17), dias: 17 }, { proveedor: 'Lidia', debe: 60, desde: dia(-4), dias: 4 }],
     actividad,
     listas: {
       productos,
