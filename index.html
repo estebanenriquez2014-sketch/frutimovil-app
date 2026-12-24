@@ -1204,7 +1204,7 @@ async function anularMov(numero, comoPedido) {
   try { mostrarConfirmacion(await api({ accion: 'mensaje', interpretacion: { intencion: 'anular', op_id: m.op_id } })); } catch (e) { toast(e.message); }
 }
 function datosComprobante(m) {
-  const lineas = String(m.resumen).split('\n').map(s => s.trim()).filter(Boolean);
+  const lineas = String(m.resumen).split('\n').map(s => s.replace(/[*_]/g, '').trim()).filter(Boolean);
   const titulo = lineas.shift().replace(/^\S+\s/, '');
   const items = [], extra = []; let total = '';
   lineas.forEach(l => {
