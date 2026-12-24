@@ -1203,9 +1203,7 @@ async function anularMov(numero, comoPedido) {
   if (comoPedido) { const cli = (String(m.resumen).split('\n')[0].match(/—\s*(.+)$/) || [])[1] || ''; despuesDeAnular = { cliente: cli.split(' · ')[0].replace(/\s*\(.*$/, '').trim(), sede: cli.split(' · ')[1] || '', items: itemsDeResumen(m.resumen) }; }
   try { mostrarConfirmacion(await api({ accion: 'mensaje', interpretacion: { intencion: 'anular', op_id: m.op_id } })); } catch (e) { toast(e.message); }
 }
-function verComprobante(numero) {
-  const m = ((TB && TB.actividad) || []).find(a => a.numero === numero);
-  if (!m) return toast('No encontré ese comprobante');
+function datosComprobante(m) {
   const lineas = String(m.resumen).split('\n').map(s => s.trim()).filter(Boolean);
   const titulo = lineas.shift().replace(/^\S+\s/, '');
   const items = [], extra = []; let total = '';
@@ -1217,6 +1215,13 @@ function verComprobante(numero) {
     if (/^⚠️ = precio general/.test(l)) return;
     extra.push(l.replace(/^•\s*/, ''));
   });
+  return { titulo, items, extra, total };
+}
+function verComprobante(numero) {
+  const m = ((TB && TB.actividad) || []).find(a => a.numero === numero);
+  if (!m) return toast('No encontré ese comprobante');
+  const { titulo, items, extra, total } = datosComprobante(m);
+  prepararPDF(m);
   const fecha = String(m.fecha), f10 = fecha.slice(0, 10);
   let h = '<div class="doc"><div class="cab"><img src="logo-128.png" alt=""><div class="marca">Frutimóvil<small>Frutos rojos · Quito</small></div><div class="num">N.º<b>' + nComp(m.numero) + '</b></div></div>';
   h += '<h4>' + esc(TIPO_DOC[m.tipo] || 'Comprobante') + '</h4><div class="meta"><b>' + esc(titulo) + '</b><br>Fecha: ' + esc(fechaLarga(f10)) + ' ' + f10.slice(0, 4) + ', ' + esc(fecha.slice(11, 16)) + '<br>Registrado por: ' + esc(m.usuario) + '</div>';
@@ -1229,13 +1234,101 @@ function verComprobante(numero) {
   if (total) h += '<div class="tot"><span>Total</span><span>' + esc(total) + '</span></div>';
   h += '<div class="firmas"><div>Entregué</div><div>Recibí conforme</div></div><div class="pie">Comprobante interno de Frutimóvil · no reemplaza a la factura<br>Ref. ' + esc(m.op_id || '') + '</div></div>';
   if (['pedido', 'venta', 'entrega', 'compra'].includes(m.tipo)) h += '<div class="anular-box">' + (m.tipo === 'venta' ? '<button class="btn sec" onclick="anularMov(' + numero + ',true)">' + ic('list') + 'Esto era un pedido</button>' : '') + '<button class="btn sec rojo-txt" onclick="anularMov(' + numero + ')">' + ic('x') + 'Anular este registro</button></div>';
-  h += '<div class="compro-bts"><button class="btn sec" onclick="$(\'compro\').classList.remove(\'on\')">Cerrar</button>' + (navigator.share ? '<button class="btn sec" onclick="compartirComprobante(' + numero + ')">Compartir</button>' : '') + '<button class="btn prim" onclick="window.print()">' + ic('print') + 'Imprimir / PDF</button></div>';
+  h += '<div class="compro-bts"><button class="btn sec" onclick="$(\'compro\').classList.remove(\'on\')">Cerrar</button>' + '<button class="btn sec" id="btnPDF" onclick="compartirComprobante(' + numero + ')">' + ic('file') + 'Compartir PDF</button>' + '<button class="btn prim" onclick="window.print()">' + ic('print') + 'Imprimir / PDF</button></div>';
   let c = $('compro'); if (!c) { c = document.createElement('div'); c.id = 'compro'; document.body.appendChild(c); }
   c.innerHTML = h; c.classList.add('on'); c.scrollTop = 0;
 }
+/* El PDF se arma apenas se abre el comprobante, así al tocar Compartir el iPhone abre la hoja de compartir al instante
+   (Safari solo deja compartir archivos si se llama en el mismo toque). */
+let cargaJsPDF = null;
+function cargarJsPDF() {
+  if (window.jspdf) return Promise.resolve();
+  return cargaJsPDF || (cargaJsPDF = new Promise((ok, mal) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    sc.onload = ok; sc.onerror = () => { cargaJsPDF = null; mal(new Error('No pude preparar el PDF. Revisa tu internet.')); };
+    document.head.appendChild(sc);
+  }));
+}
+const pdfTxt = t => String(t == null ? '' : t).replace(/[*_]/g, '').replace(/[•]/g, '-').replace(/[—–]/g, '-').replace(/[^\x00-\xFF]/g, '').replace(/\s+/g, ' ').trim();
+async function logoDataURL() {
+  try { const b = await (await fetch('logo-128.png')).blob(); return await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(null); fr.readAsDataURL(b); }); } catch (e) { return null; }
+}
+async function pdfComprobante(m) {
+  await cargarJsPDF();
+  const { jsPDF } = window.jspdf;
+  const { titulo, items, extra, total } = datosComprobante(m);
+  const doc = new jsPDF({ unit: 'mm', format: 'a5' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 12;
+  let y = M;
+  const salto = alto => { if (y + alto > H - 16) { doc.addPage(); y = M; } };
+  const logo = await logoDataURL();
+  if (logo) doc.addImage(logo, 'PNG', M, y, 16, 16);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(123, 30, 58); doc.text('Frutimóvil', M + 20, y + 7);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(110); doc.text('Frutos rojos · Quito', M + 20, y + 12);
+  doc.setFontSize(9); doc.text('N.º', W - M, y + 5, { align: 'right' });
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30); doc.text(nComp(m.numero), W - M, y + 11, { align: 'right' });
+  y += 22; doc.setDrawColor(220); doc.line(M, y, W - M, y); y += 7;
+  doc.setFontSize(13); doc.text(pdfTxt(TIPO_DOC[m.tipo] || 'Comprobante'), M, y); y += 6;
+  const fecha = String(m.fecha), f10 = fecha.slice(0, 10);
+  doc.setFontSize(10); doc.setFont('helvetica', 'bold'); doc.splitTextToSize(pdfTxt(titulo), W - 2 * M).forEach(l => { doc.text(l, M, y); y += 5; });
+  doc.setFont('helvetica', 'normal'); doc.setTextColor(90);
+  doc.text(pdfTxt('Fecha: ' + fechaLarga(f10) + ' ' + f10.slice(0, 4) + ', ' + fecha.slice(11, 16)), M, y); y += 5;
+  doc.text(pdfTxt('Registrado por: ' + (m.usuario || '')), M, y); y += 8;
+  if (items.length) {
+    const xP = W - M - 26, xS = W - M;
+    doc.setFillColor(248, 240, 243); doc.rect(M, y - 4.5, W - 2 * M, 7, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(60); doc.setFontSize(9);
+    doc.text('Detalle', M + 2, y); doc.text('P. unit.', xP, y, { align: 'right' }); doc.text('Subtotal', xS - 1, y, { align: 'right' }); y += 7;
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(30); doc.setFontSize(10);
+    items.forEach(i => {
+      const ls = doc.splitTextToSize(pdfTxt(i.desc), xP - M - 22);
+      const ns = i.nota ? doc.splitTextToSize(pdfTxt(i.nota), xP - M - 22) : [];
+      salto(ls.length * 5 + ns.length * 4 + 3);
+      doc.text(ls, M + 2, y); doc.text(pdfTxt(i.precio), xP, y, { align: 'right' }); doc.text(pdfTxt(i.sub), xS - 1, y, { align: 'right' });
+      y += ls.length * 5;
+      if (ns.length) { doc.setFontSize(8); doc.setTextColor(130); doc.text(ns, M + 2, y - 1); y += ns.length * 4; doc.setFontSize(10); doc.setTextColor(30); }
+      doc.setDrawColor(235); doc.line(M, y - 2, W - M, y - 2); y += 2;
+    });
+  }
+  if (extra.length) { doc.setFontSize(9); doc.setTextColor(90); extra.forEach(e => doc.splitTextToSize(pdfTxt(e), W - 2 * M).forEach(l => { salto(5); doc.text(l, M, y); y += 4.5; })); y += 2; }
+  if (total) { salto(10); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30); doc.text('Total', M + 2, y + 4); doc.text(pdfTxt(total), W - M - 1, y + 4, { align: 'right' }); y += 10; }
+  salto(26); y = Math.max(y + 14, H - 40);
+  doc.setDrawColor(160); doc.line(M + 4, y, M + 50, y); doc.line(W - M - 50, y, W - M - 4, y);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(110);
+  doc.text('Entregué', M + 27, y + 5, { align: 'center' }); doc.text('Recibí conforme', W - M - 27, y + 5, { align: 'center' });
+  doc.setFontSize(8); doc.text('Comprobante interno de Frutimóvil · no reemplaza a la factura', W / 2, H - 12, { align: 'center' });
+  if (m.op_id) doc.text(pdfTxt('Ref. ' + m.op_id), W / 2, H - 8, { align: 'center' });
+  const blob = doc.output('blob');
+  return new File([blob], 'Frutimovil-' + (TIPO_DOC[m.tipo] || 'Comprobante').replace(/\s+/g, '-') + '-' + nComp(m.numero) + '.pdf', { type: 'application/pdf' });
+}
+const PDF_LISTO = {};
+function prepararPDF(m) {
+  if (PDF_LISTO[m.numero]) return;
+  PDF_LISTO[m.numero] = pdfComprobante(m).then(f => { PDF_LISTO[m.numero] = f; return f; }).catch(e => { delete PDF_LISTO[m.numero]; throw e; });
+  PDF_LISTO[m.numero].catch(() => {});
+}
+function bajarArchivo(f) {
+  const url = URL.createObjectURL(f), a = document.createElement('a');
+  a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 async function compartirComprobante(numero) {
   const m = ((TB && TB.actividad) || []).find(a => a.numero === numero); if (!m) return;
-  try { await navigator.share({ title: 'Frutimóvil · N° ' + nComp(numero), text: 'Frutimóvil · ' + (TIPO_DOC[m.tipo] || 'Comprobante') + ' N° ' + nComp(numero) + '\n' + m.fecha + ' · ' + m.usuario + '\n\n' + String(m.resumen).replace(/⚠️ = precio general.*$/m, '').replace(/ ⚠️/g, '').trim() }); } catch (e) {}
+  let f = PDF_LISTO[numero];
+  if (!(f instanceof File)) {
+    // Todavía se está armando: se espera y se pide otro toque, porque el iPhone solo comparte dentro del mismo toque
+    const b = $('btnPDF'); if (b) { b.disabled = true; b.textContent = 'Preparando PDF…'; }
+    try { prepararPDF(m); f = await PDF_LISTO[numero]; }
+    catch (e) { toast(e.message); if (b) { b.disabled = false; b.innerHTML = ic('file') + 'Compartir PDF'; } return; }
+    if (b) { b.disabled = false; b.innerHTML = ic('file') + 'Listo, toca para compartir'; }
+    return;
+  }
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f], title: 'Frutimóvil · N.º ' + nComp(numero) }); } catch (e) { if (e && e.name !== 'AbortError') bajarArchivo(f); }
+    return;
+  }
+  bajarArchivo(f);
 }
 
 /* ---------- Chat ---------- */
