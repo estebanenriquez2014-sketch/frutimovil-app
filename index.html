@@ -418,7 +418,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.9';
+const VERSION = '3.10';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -450,28 +450,48 @@ const vibra = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch 
 const vacio = (icono, txt) => '<div class="card vacio"><div class="e">' + ic(icono) + '</div>' + txt + '</div>';
 
 const espera = ms => new Promise(r => setTimeout(r, ms));
-async function api(body) {
+// Lo que solo lee (tablero, saludo, clave, bandeja) se puede pedir otra vez sin riesgo.
+// Lo que escribe o responde al asistente (mensaje, documento, guardar...) se manda UNA sola vez: si el servidor tarda,
+// puede que ya lo haya guardado, y mandarlo de nuevo lo anotaría dos veces o amontonaría el servidor.
+const SOLO_LEE = ['tablero', 'hola', 'clave', 'bandeja', 'avisos'];
+const enCurso = new Map();
+let colaMensajes = Promise.resolve();
+function api(body, op) {
   if (DEMO) return window.FM_DEMO.api(body);
-  // Reintenta solo cuando el servidor está reiniciando (502/503/504) o no contesta; los registros no se duplican
-  // porque el Cerebro solo escribe al confirmar con "Sí".
-  const reintentable = !(body.boton_id === 'si');
+  const repetible = SOLO_LEE.includes(body.accion) || !!(op && op.repetible);
+  // El mismo toque dos veces seguidas (mientras el primero sigue esperando) no se vuelve a mandar
+  const clave = JSON.stringify(body);
+  if (enCurso.has(clave)) return enCurso.get(clave);
+  // Los mensajes al asistente van de a uno y en orden, porque cada respuesta depende de la anterior
+  const p = body.accion === 'mensaje' ? (colaMensajes = colaMensajes.catch(() => {}).then(() => pedir(body, repetible))) : pedir(body, repetible);
+  enCurso.set(clave, p);
+  const fin = () => { if (enCurso.get(clave) === p) enCurso.delete(clave); };
+  p.then(fin, fin);
+  return p;
+}
+async function pedir(body, repetible) {
   let ultimo = null;
-  for (let intento = 1; intento <= (reintentable ? 3 : 1); intento++) {
+  for (let intento = 1; intento <= 3; intento++) {
     const ctl = new AbortController();
     const reloj = setTimeout(() => ctl.abort(), body.accion === 'documento' ? 90000 : 45000);
     try {
       const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ token }, body)), signal: ctl.signal });
       clearTimeout(reloj);
       if (r.status === 401) throw Object.assign(new Error('Este link no es válido. Pídele a Esteban tu link de acceso.'), { final: true });
-      if ([502, 503, 504].includes(r.status)) { ultimo = new Error('El servidor se está reiniciando. Intenta de nuevo en un minuto.'); await espera(4000 * intento); continue; }
+      // 502 y 503: el servidor no lo recibió (se está reiniciando), así que mandarlo otra vez no duplica nada
+      if (r.status === 502 || r.status === 503) { ultimo = new Error('El servidor se está reiniciando. Intenta de nuevo en un minuto.'); if (intento < 3) await espera(4000 * intento); continue; }
+      if (r.status === 504) { ultimo = new Error(repetible ? 'El servidor está muy lento.' : 'El servidor está muy lento. Puede que ya se haya guardado: revisa en Lo último antes de repetir.'); if (repetible && intento < 3) { await espera(3000 * intento); continue; } throw Object.assign(ultimo, { final: true, incierto: true }); }
       if (!r.ok) throw Object.assign(new Error('El servidor tuvo un problema (' + r.status + '). Intenta de nuevo.'), { final: true });
       const txt = await r.text();
       try { return JSON.parse(txt); } catch (e) { throw Object.assign(new Error('El asistente está ocupado en este momento. Intenta de nuevo en un minuto.'), { final: true }); }
     } catch (e) {
       clearTimeout(reloj);
       if (e.final) throw e;
-      ultimo = e.name === 'AbortError' ? new Error('El servidor está muy lento. Revisa en un minuto si se registró antes de repetir.') : new Error('Sin conexión con el servidor. Revisa tu internet.');
-      if (intento < 3 && reintentable) await espera(3000 * intento);
+      ultimo = e.name === 'AbortError'
+        ? new Error(repetible ? 'El servidor está muy lento.' : 'El servidor está muy lento. Puede que ya se haya guardado: revisa en Lo último antes de repetir.')
+        : new Error('Sin conexión con el servidor. Revisa tu internet.');
+      if (!repetible) throw Object.assign(ultimo, { incierto: true });
+      if (intento < 3) await espera(3000 * intento);
     }
   }
   throw ultimo;
@@ -495,7 +515,7 @@ try { if (!DEMO) TB = JSON.parse(localStorage.getItem('fm_tablero') || 'null'); 
 async function cargar() {
   $('btnRefrescar').classList.add('gira');
   cargarBandeja();
-  try { TB = await api({ accion: 'tablero' }); const pe = entregasPend().map(x => x.id); if (pe.length && TB.pedidos) TB.pedidos = TB.pedidos.filter(p => !pe.includes(p.id)); try { if (!DEMO) localStorage.setItem('fm_tablero', JSON.stringify(TB)); } catch (e) {} pintar(); }
+  try { TB = await api({ accion: 'tablero' }); if (!DEMO && TB.pedidos) revisarEntregas(TB.pedidos); const pe = entregasPend().map(x => x.id); if (pe.length && TB.pedidos) TB.pedidos = TB.pedidos.filter(p => !pe.includes(p.id)); try { if (!DEMO) localStorage.setItem('fm_tablero', JSON.stringify(TB)); } catch (e) {} pintar(); }
   catch (e) { if (!TB) $('v-inicio').innerHTML = vacio('alert', esc(e.message)); else toast('Sin conexión: mostrando lo último'); }
   $('btnRefrescar').classList.remove('gira');
 }
@@ -817,6 +837,7 @@ function entregaYa(id) {
 function mandarEntrega(id, p) {
   colaEntregas = colaEntregas.then(async () => {
     try {
+      marcarEnviada(id);
       const d = await api({ accion: 'mensaje', interpretacion: { intencion: 'entrega', pedido_ref: id, confirmado: true } });
       const t = String(d.texto || '');
       // Si el pedido ya no está pendiente (ya se guardó antes), la app responde que no lo encuentra: también cuenta como hecho
@@ -824,6 +845,9 @@ function mandarEntrega(id, p) {
       guardarPend(entregasPend().filter(x => x.id !== id));
       cargar();
     } catch (e) {
+      // El servidor tardó o no hubo internet: puede que ya la haya guardado. No se manda otra vez a ciegas;
+      // queda guardada en el celular y al refrescar se revisa si el pedido sigue pendiente en el servidor.
+      if (e.incierto) { toast('El servidor está lento. La entrega de ' + ((p && p.cliente) || id) + ' quedó guardada y se confirma sola.'); return; }
       if (p && TB && !TB.pedidos.some(x => x.id === id)) { TB.pedidos.push(p); TB.actividad = (TB.actividad || []).filter(a => a.numero !== id); pintar(); }
       guardarPend(entregasPend().filter(x => x.id !== id));
       toast('No se guardó la entrega de ' + ((p && p.cliente) || id) + '. Márcala otra vez.');
@@ -831,7 +855,17 @@ function mandarEntrega(id, p) {
   });
 }
 // Al abrir la app: lo que quedó sin confirmar del servidor se vuelve a mandar
-function reintentarEntregas() { entregasPend().forEach(x => mandarEntrega(x.id, null)); }
+function reintentarEntregas() { entregasPend().filter(x => !x.enviada).forEach(x => mandarEntrega(x.id, null)); }
+function marcarEnviada(id) { guardarPend(entregasPend().map(x => x.id === id ? Object.assign({}, x, { enviada: Date.now() }) : x)); }
+// Con el tablero del servidor a la vista: si el pedido ya no está pendiente, la entrega se guardó (se quita de la lista);
+// si sigue pendiente y pasaron más de 10 minutos desde que se mandó, recién ahí se vuelve a mandar.
+function revisarEntregas(pedidosServidor) {
+  const ids = pedidosServidor.map(p => p.id);
+  const pend = entregasPend();
+  const listas = pend.filter(x => !ids.includes(x.id));
+  if (listas.length) guardarPend(pend.filter(x => ids.includes(x.id)));
+  entregasPend().filter(x => x.enviada && Date.now() - x.enviada > 10 * 60e3).forEach(x => mandarEntrega(x.id, null));
+}
 /* ---------- Documentos: órdenes de compra y facturas (foto o PDF) ---------- */
 // Las fotos se achican a 1600 px (JPEG) para subir rápido; los PDF van tal cual (máx. 8 MB).
 function leerArchivo(f) { return new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = mal; r.readAsDataURL(f); }); }
