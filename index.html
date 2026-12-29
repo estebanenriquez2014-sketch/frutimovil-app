@@ -418,7 +418,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.8';
+const VERSION = '3.9';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -809,7 +809,8 @@ function entregaYa(id) {
   TB.pedidos = TB.pedidos.filter(x => x.id !== id);
   TB.actividad = [m].concat((TB.actividad || []).filter(a => a.numero !== id));
   pintar(); vibra([12, 60, 18]);
-  abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Entregado</h3></div><div class="resumen">' + fmt(m.resumen) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">Listo</button><button class="btn prim" onclick="cerrarHoja();verComprobante(\'' + js(id) + '\')">' + ic('receipt') + 'Comprobante</button></div>');
+  abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Entregado</h3></div><div class="resumen">' + fmt(m.resumen) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja();verComprobante(\'' + js(id) + '\')">' + ic('receipt') + 'Ver comprobante</button><button class="btn prim" id="btnPDF" onclick="compartirComprobante(\'' + js(id) + '\')">' + ic('send') + 'Enviar PDF</button></div>');
+  prepararPDF(m);
   guardarPend(entregasPend().filter(x => x.id !== id).concat({ id, cliente: p.cliente }));
   mandarEntrega(id, p);
 }
@@ -1263,7 +1264,7 @@ function itemsDeResumen(r) {
 }
 let despuesDeAnular = null;
 async function anularMov(numero, comoPedido) {
-  const m = ((TB && TB.actividad) || []).find(a => a.numero === numero); if (!m) return;
+  const m = movDe(numero); if (!m) return;
   $('compro').classList.remove('on');
   if (comoPedido) { const cli = (String(m.resumen).split('\n')[0].match(/—\s*(.+)$/) || [])[1] || ''; despuesDeAnular = { cliente: cli.split(' · ')[0].replace(/\s*\(.*$/, '').trim(), sede: cli.split(' · ')[1] || '', items: itemsDeResumen(m.resumen) }; }
   try { mostrarConfirmacion(await api({ accion: 'mensaje', interpretacion: { intencion: 'anular', op_id: m.op_id } })); } catch (e) { toast(e.message); }
@@ -1282,8 +1283,9 @@ function datosComprobante(m) {
   });
   return { titulo, items, extra, total };
 }
+const movDe = numero => ((TB && TB.actividad) || []).find(a => String(a.numero) === String(numero));
 function verComprobante(numero) {
-  const m = ((TB && TB.actividad) || []).find(a => a.numero === numero);
+  const m = movDe(numero);
   if (!m) return toast('No encontré ese comprobante');
   const { titulo, items, extra, total } = datosComprobante(m);
   prepararPDF(m);
@@ -1298,8 +1300,8 @@ function verComprobante(numero) {
   if (extra.length) h += '<div class="extra">' + extra.map(esc).join('<br>') + '</div>';
   if (total) h += '<div class="tot"><span>Total</span><span>' + esc(total) + '</span></div>';
   h += '<div class="firmas"><div>Entregué</div><div>Recibí conforme</div></div><div class="pie">Comprobante interno de Frutimóvil · no reemplaza a la factura<br>Ref. ' + esc(m.op_id || '') + '</div></div>';
-  if (['pedido', 'venta', 'entrega', 'compra'].includes(m.tipo)) h += '<div class="anular-box">' + (m.tipo === 'venta' ? '<button class="btn sec" onclick="anularMov(' + numero + ',true)">' + ic('list') + 'Esto era un pedido</button>' : '') + '<button class="btn sec rojo-txt" onclick="anularMov(' + numero + ')">' + ic('x') + 'Anular este registro</button></div>';
-  h += '<div class="compro-bts"><button class="btn sec" onclick="$(\'compro\').classList.remove(\'on\')">Cerrar</button>' + '<button class="btn sec" id="btnPDF" onclick="compartirComprobante(' + numero + ')">' + ic('file') + 'Compartir PDF</button>' + '<button class="btn prim" onclick="window.print()">' + ic('print') + 'Imprimir / PDF</button></div>';
+  if (['pedido', 'venta', 'entrega', 'compra'].includes(m.tipo)) h += '<div class="anular-box">' + (m.tipo === 'venta' ? '<button class="btn sec" onclick="anularMov(\'' + js(String(numero)) + '\',true)">' + ic('list') + 'Esto era un pedido</button>' : '') + '<button class="btn sec rojo-txt" onclick="anularMov(\'' + js(String(numero)) + '\')">' + ic('x') + 'Anular este registro</button></div>';
+  h += '<div class="compro-bts"><button class="btn sec" onclick="$(\'compro\').classList.remove(\'on\')">Cerrar</button>' + '<button class="btn prim" id="btnPDF" onclick="compartirComprobante(\'' + js(String(numero)) + '\')">' + ic('send') + 'Enviar PDF</button>' + '<button class="btn sec" onclick="window.print()">' + ic('print') + 'Imprimir</button></div>';
   let c = $('compro'); if (!c) { c = document.createElement('div'); c.id = 'compro'; document.body.appendChild(c); }
   c.innerHTML = h; c.classList.add('on'); c.scrollTop = 0;
 }
@@ -1379,12 +1381,12 @@ function bajarArchivo(f) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 async function compartirComprobante(numero) {
-  const m = ((TB && TB.actividad) || []).find(a => a.numero === numero); if (!m) return;
-  let f = PDF_LISTO[numero];
+  const m = movDe(numero); if (!m) return;
+  let f = PDF_LISTO[m.numero];
   if (!(f instanceof File)) {
     // Todavía se está armando: se espera y se pide otro toque, porque el iPhone solo comparte dentro del mismo toque
     const b = $('btnPDF'); if (b) { b.disabled = true; b.textContent = 'Preparando PDF…'; }
-    try { prepararPDF(m); f = await PDF_LISTO[numero]; }
+    try { prepararPDF(m); f = await PDF_LISTO[m.numero]; }
     catch (e) { toast(e.message); if (b) { b.disabled = false; b.innerHTML = ic('file') + 'Compartir PDF'; } return; }
     if (b) { b.disabled = false; b.innerHTML = ic('file') + 'Listo, toca para compartir'; }
     return;
@@ -1629,6 +1631,7 @@ function saludar(nombre) {
   try { const d = await api({ accion: 'hola' }); saludar(d.nombre); } catch (e) {}
   await cargar();
   if (!DEMO) reintentarEntregas();
+  if (!DEMO) cargarJsPDF().catch(() => {});
   if (DEMO) return;
   try { await prepararAvisos(); } catch (e) {}
 })();
