@@ -418,7 +418,7 @@ textarea.inp{min-height:150px;resize:vertical;line-height:1.5;font-size:15px}
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '3.10';
+const VERSION = '3.11';
 const API = 'https://frutimovil.duckdns.org/webhook/fm-app-api';
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
@@ -515,7 +515,7 @@ try { if (!DEMO) TB = JSON.parse(localStorage.getItem('fm_tablero') || 'null'); 
 async function cargar() {
   $('btnRefrescar').classList.add('gira');
   cargarBandeja();
-  try { TB = await api({ accion: 'tablero' }); if (!DEMO && TB.pedidos) revisarEntregas(TB.pedidos); const pe = entregasPend().map(x => x.id); if (pe.length && TB.pedidos) TB.pedidos = TB.pedidos.filter(p => !pe.includes(p.id)); try { if (!DEMO) localStorage.setItem('fm_tablero', JSON.stringify(TB)); } catch (e) {} pintar(); }
+  try { TB = await api({ accion: 'tablero' }); if (!DEMO && TB.pedidos) revisarEntregas(TB.pedidos); const pend = entregasPend(); if (pend.length && TB.pedidos) TB.pedidos = TB.pedidos.map(p => { const x = pend.find(y => y.id === p.id); if (!x) return p; if (!x.faltantes) return null; const k = x.faltantes.map(claveFalta); return Object.assign({}, p, { items: (p.items || []).filter(i => k.includes(claveFalta(i))) }); }).filter(p => p && p.items && p.items.length); try { if (!DEMO) localStorage.setItem('fm_tablero', JSON.stringify(TB)); } catch (e) {} pintar(); }
   catch (e) { if (!TB) $('v-inicio').innerHTML = vacio('alert', esc(e.message)); else toast('Sin conexión: mostrando lo último'); }
   $('btnRefrescar').classList.remove('gira');
 }
@@ -817,28 +817,51 @@ function textoEntrega(p) {
 function entregar(id) {
   const p = ((TB && TB.pedidos) || []).find(x => x.id === id);
   if (!p || !p.items || !p.items.length || p.items.some(i => i.precio == null)) return abrirForm('entrega', { pedido: id });
-  abrirHoja('<h3>¿Lo entregaste?</h3><div class="resumen">' + fmt(textoEntrega(p)) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">' + ic('x') + 'No</button><button class="btn prim" onclick="entregaYa(\'' + js(id) + '\')">' + ic('check') + 'Sí, entregado</button></div>');
+  FALTA = new Set();
+  abrirHoja('<h3>¿Lo entregaste?</h3><p class="ay">Si algo no lo dejaste hoy, toca <b>Falta</b>: queda pendiente en el mismo pedido.</p><div id="listaEntrega"></div><div class="fila2"><button class="btn sec" onclick="cerrarHoja()">' + ic('x') + 'No</button><button class="btn prim" id="btnEntregar" onclick="entregaYa(\'' + js(id) + '\')">' + ic('check') + 'Sí, entregado</button></div>');
+  pintarListaEntrega(id);
 }
+let FALTA = new Set();
+const descItem = i => (i.unidad === 'kg' ? r2(i.cantidad) + ' kg' : i.unidad === 'unidad' ? i.cantidad + ' u' : i.cantidad + ' × ' + (i.presentacion || i.unidad)) + ' ' + i.producto;
+function pintarListaEntrega(id) {
+  const p = ((TB && TB.pedidos) || []).find(x => x.id === id); if (!p || !$('listaEntrega')) return;
+  let tot = 0;
+  const filas = p.items.map((i, k) => {
+    const falta = FALTA.has(k); if (!falta) tot += r2(i.cantidad * i.precio);
+    return '<div class="fila"' + (falta ? ' style="opacity:.55"' : '') + '><div class="cu"><div class="t"' + (falta ? ' style="text-decoration:line-through"' : '') + '>' + esc(descItem(i)) + '</div><div class="s">' + (falta ? 'Falta · queda pendiente' : din(r2(i.cantidad * i.precio))) + '</div></div><button class="btn ' + (falta ? 'prim' : 'sec') + '" style="flex:none;padding:8px 14px;min-height:0" onclick="alternarFalta(\'' + js(id) + '\',' + k + ')">' + (falta ? 'Falta ✓' : 'Falta') + '</button></div>';
+  }).join('');
+  $('listaEntrega').innerHTML = '<div class="card">' + filas + '</div><div class="tot" style="display:flex;justify-content:space-between;font-weight:800;margin:10px 4px 14px"><span>Entregas hoy</span><span>' + din(tot) + '</span></div>';
+  const b = $('btnEntregar'); if (b) { const todo = FALTA.size >= p.items.length; b.disabled = todo; b.innerHTML = ic('check') + (todo ? 'Todo falta' : FALTA.size ? 'Entregar el resto' : 'Sí, entregado'); }
+}
+function alternarFalta(id, k) { if (FALTA.has(k)) FALTA.delete(k); else FALTA.add(k); vibra(8); pintarListaEntrega(id); }
 let colaEntregas = Promise.resolve();
 const entregasPend = () => { try { return JSON.parse(localStorage.getItem('fm_entregas') || '[]'); } catch (e) { return []; } };
 const guardarPend = xs => { try { localStorage.setItem('fm_entregas', JSON.stringify(xs)); } catch (e) {} };
 function entregaYa(id) {
   const p = ((TB && TB.pedidos) || []).find(x => x.id === id); if (!p) return cerrarHoja();
   const ahora = new Date(), f = new Date(ahora.getTime() - ahora.getTimezoneOffset() * 6e4).toISOString();
-  const m = { numero: id, tipo: 'entrega', resumen: textoEntrega(p), fecha: f.slice(0, 10) + ' ' + f.slice(11, 16), usuario: NOMBRE || '' };
+  const entregados = p.items.filter((i, k) => !FALTA.has(k)), faltan = p.items.filter((i, k) => FALTA.has(k));
+  if (!entregados.length) return toast('Marcaste todo como faltante: el pedido sigue pendiente');
+  const faltantes = faltan.map(i => ({ producto: i.producto, presentacion: i.presentacion || i.unidad, cantidad: i.cantidad }));
+  FALTA = new Set();
+  const resumen = textoEntrega(Object.assign({}, p, { items: entregados })) + (faltan.length ? '\n⏳ *Falta (sigue pendiente):* ' + faltan.map(descItem).join(', ') : '');
+  const m = { numero: id, tipo: 'entrega', resumen, fecha: f.slice(0, 10) + ' ' + f.slice(11, 16), usuario: NOMBRE || '' };
   TB.pedidos = TB.pedidos.filter(x => x.id !== id);
+  if (faltan.length) TB.pedidos.push(Object.assign({}, p, { items: faltan }));
   TB.actividad = [m].concat((TB.actividad || []).filter(a => a.numero !== id));
   pintar(); vibra([12, 60, 18]);
   abrirHoja('<div class="exito"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="40"/><path d="M26 43.5 37.500 55 59 31.500"/></svg><h3>Entregado</h3></div><div class="resumen">' + fmt(m.resumen) + '</div><div class="fila2"><button class="btn sec" onclick="cerrarHoja();verComprobante(\'' + js(id) + '\')">' + ic('receipt') + 'Ver comprobante</button><button class="btn prim" id="btnPDF" onclick="compartirComprobante(\'' + js(id) + '\')">' + ic('send') + 'Enviar PDF</button></div>');
   prepararPDF(m);
-  guardarPend(entregasPend().filter(x => x.id !== id).concat({ id, cliente: p.cliente }));
-  mandarEntrega(id, p);
+  guardarPend(entregasPend().filter(x => x.id !== id).concat(Object.assign({ id, cliente: p.cliente }, faltantes.length ? { faltantes } : {})));
+  mandarEntrega(id, p, faltantes);
 }
-function mandarEntrega(id, p) {
+function mandarEntrega(id, p, faltantes) {
   colaEntregas = colaEntregas.then(async () => {
     try {
       marcarEnviada(id);
-      const d = await api({ accion: 'mensaje', interpretacion: { intencion: 'entrega', pedido_ref: id, confirmado: true } });
+      const I = { intencion: 'entrega', pedido_ref: id, confirmado: true };
+      if (faltantes && faltantes.length) I.faltantes = faltantes;
+      const d = await api({ accion: 'mensaje', interpretacion: I });
       const t = String(d.texto || '');
       // Si el pedido ya no está pendiente (ya se guardó antes), la app responde que no lo encuentra: también cuenta como hecho
       if (!/^✅/.test(t) && !/qué pedido entregaste|no tiene pedidos pendientes/i.test(t)) throw new Error(t.split('\n')[0] || 'no respondió');
@@ -848,23 +871,30 @@ function mandarEntrega(id, p) {
       // El servidor tardó o no hubo internet: puede que ya la haya guardado. No se manda otra vez a ciegas;
       // queda guardada en el celular y al refrescar se revisa si el pedido sigue pendiente en el servidor.
       if (e.incierto) { toast('El servidor está lento. La entrega de ' + ((p && p.cliente) || id) + ' quedó guardada y se confirma sola.'); return; }
-      if (p && TB && !TB.pedidos.some(x => x.id === id)) { TB.pedidos.push(p); TB.actividad = (TB.actividad || []).filter(a => a.numero !== id); pintar(); }
+      if (p && TB) { TB.pedidos = TB.pedidos.filter(x => x.id !== id); TB.pedidos.push(p); TB.actividad = (TB.actividad || []).filter(a => a.numero !== id); pintar(); }
       guardarPend(entregasPend().filter(x => x.id !== id));
       toast('No se guardó la entrega de ' + ((p && p.cliente) || id) + '. Márcala otra vez.');
     }
   });
 }
 // Al abrir la app: lo que quedó sin confirmar del servidor se vuelve a mandar
-function reintentarEntregas() { entregasPend().filter(x => !x.enviada).forEach(x => mandarEntrega(x.id, null)); }
+function reintentarEntregas() { entregasPend().filter(x => !x.enviada).forEach(x => mandarEntrega(x.id, null, x.faltantes)); }
+const claveFalta = i => String(i.producto).toLowerCase() + '|' + String(i.presentacion || i.unidad || '').toLowerCase() + '|' + r2(+i.cantidad);
+// La entrega ya se guardó si el pedido no está pendiente, o si lo único pendiente que queda es lo marcado como faltante
+function entregaHecha(x, pedidosServidor) {
+  const ps = pedidosServidor.find(p => p.id === x.id); if (!ps) return true;
+  if (!x.faltantes || !x.faltantes.length) return false;
+  const quedan = (ps.items || []).map(claveFalta).sort().join(';');
+  return quedan === x.faltantes.map(claveFalta).sort().join(';');
+}
 function marcarEnviada(id) { guardarPend(entregasPend().map(x => x.id === id ? Object.assign({}, x, { enviada: Date.now() }) : x)); }
 // Con el tablero del servidor a la vista: si el pedido ya no está pendiente, la entrega se guardó (se quita de la lista);
 // si sigue pendiente y pasaron más de 10 minutos desde que se mandó, recién ahí se vuelve a mandar.
 function revisarEntregas(pedidosServidor) {
-  const ids = pedidosServidor.map(p => p.id);
   const pend = entregasPend();
-  const listas = pend.filter(x => !ids.includes(x.id));
-  if (listas.length) guardarPend(pend.filter(x => ids.includes(x.id)));
-  entregasPend().filter(x => x.enviada && Date.now() - x.enviada > 10 * 60e3).forEach(x => mandarEntrega(x.id, null));
+  const quedan = pend.filter(x => !entregaHecha(x, pedidosServidor));
+  if (quedan.length !== pend.length) guardarPend(quedan);
+  entregasPend().filter(x => x.enviada && Date.now() - x.enviada > 10 * 60e3).forEach(x => mandarEntrega(x.id, null, x.faltantes));
 }
 /* ---------- Documentos: órdenes de compra y facturas (foto o PDF) ---------- */
 // Las fotos se achican a 1600 px (JPEG) para subir rápido; los PDF van tal cual (máx. 8 MB).
