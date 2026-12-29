@@ -1440,16 +1440,24 @@ async function prepararAvisos() {
   const reg = await navigator.serviceWorker.register('sw.js?t=' + encodeURIComponent(token), { scope: './' });
   if (esIOS && !standalone) return;
   if (Notification.permission === 'denied') return;
-  if (Notification.permission === 'granted' && await reg.pushManager.getSubscription()) return;
+  if (Notification.permission === 'granted') {
+    // Con permiso dado, la suscripción del teléfono se manda al servidor en cada apertura; la primera vez se renueva,
+    // porque una suscripción vieja que el servidor ya no puede usar dejaba los avisos mudos sin mostrar la campanita.
+    try { await suscribirAvisos(reg, !localStorage.getItem('fm_avisos_renovados')); localStorage.setItem('fm_avisos_renovados', '1'); return; } catch (e) {}
+  }
   $('btnAvisos').style.display = 'grid';
+}
+async function suscribirAvisos(reg, renovar) {
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && renovar) { try { await sub.unsubscribe(); } catch (e) {} sub = null; }
+  if (!sub) { const { clave } = await api({ accion: 'clave' }); sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(clave) }); }
+  await api({ accion: 'suscribir', suscripcion: sub.toJSON(), dispositivo: navigator.userAgent.slice(0, 120) });
 }
 $('btnAvisos').onclick = async () => {
   try {
     if (await Notification.requestPermission() !== 'granted') return toast('Sin permiso no puedo avisarte');
     const reg = await navigator.serviceWorker.ready;
-    const { clave } = await api({ accion: 'clave' });
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(clave) });
-    await api({ accion: 'suscribir', suscripcion: sub.toJSON(), dispositivo: navigator.userAgent.slice(0, 120) });
+    await suscribirAvisos(reg, true); try { localStorage.setItem('fm_avisos_renovados', '1'); } catch (e) {}
     $('btnAvisos').style.display = 'none'; toast('Avisos activados');
   } catch (e) { toast('No pude activar los avisos'); }
 };
